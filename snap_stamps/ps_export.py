@@ -22,6 +22,10 @@ convention (and StaMPS' "positive values are toward the satellite").
 ``velocity_mm_yr`` is pystamps' own weighted fit (``mean_v.mat``);
 ``velocity_fit_mm_yr`` is an unweighted linear fit to the exported time series,
 as the EGMS ``VEL_*`` columns are computed. They should agree closely.
+
+``height_dem_m`` is the DEM height of the pixel as SNAP exported it: an
+ellipsoidal (WGS84) height, because SNAP adds its EGM96 geoid to the DEM
+(about +45 m in Vienna compared with the Copernicus DEM's EGM2008 heights).
 """
 
 import datetime

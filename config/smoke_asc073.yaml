@@ -1,6 +1,6 @@
 # Smoke test: 5 dates (January 2020, S1A + S1B), ascending track 73, central Vienna.
 # Checks that every step runs; 5 dates are far too few for meaningful PS results.
-# Run with:  python -m snap_stamps run config/smoke_asc073.yaml --steps snap prep stamps
+# Run with:  python -m snap_stamps run config/smoke_asc073.yaml --steps snap prep stamps export
 
 paths:
   burst_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/bursts
@@ -25,8 +25,14 @@ stack:
 
 snap:
   parallel_pairs: 2
-  memory: 8G
+  memory: 6G                          # 2 pairs x 6 GB heap fit in the 23 GB of this machine
   threads: 8
+
+stamps:
+  parameters:
+    # The AOI is only ~4 x 7 km: with StaMPS' default 200 m unwrapping grid it has
+    # 21 cells across, fewer than the 32-cell Goldstein filter window of step 6.
+    unwrap_grid_size: 100
 
 pystamps:
   start_step: 1

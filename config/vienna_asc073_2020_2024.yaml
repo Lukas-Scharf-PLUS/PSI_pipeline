@@ -25,8 +25,14 @@ stack:
 
 snap:
   parallel_pairs: 2
-  memory: 8G
+  memory: 6G                          # 2 pairs x 6 GB heap fit in the 23 GB of this machine
   threads: 8
+
+stamps:
+  parameters:
+    # The AOI is only ~4 x 7 km: with StaMPS' default 200 m unwrapping grid it has
+    # 21 cells across, fewer than the 32-cell Goldstein filter window of step 6.
+    unwrap_grid_size: 100
 
 comparison:
   egms_file: /home/lukas/projects/ADUCAT/data/EGMS/vienna/EGMS_L2A_073_2020_2024.parquet

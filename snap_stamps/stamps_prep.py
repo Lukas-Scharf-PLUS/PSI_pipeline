@@ -1,4 +1,4 @@
-"""Prep step: select PS candidates with StaMPS' mt_prep_snap and write parms.mat.
+"""Prep step: select PS candidates with StaMPS' mt_prep_snap.
 
 ``mt_prep_snap`` is the original StaMPS interface to SNAP (csh script plus small
 C++ programs, built by ``scripts/install_stamps_tools.sh``; no MATLAB). From the
@@ -13,7 +13,7 @@ SNAP export (rslc/, diff0/, geo/, dem/) it
 It is started through sarpyx (``sarpyx.snapflow.stamps.run_stamps_prep``), the
 same way sarpyx's SNAP2StaMPS recipe does it. Its one MATLAB call (default
 parameters) fails harmlessly ("matlab: Command not found"): the parameters are
-written in Python afterwards (``stamps_parameters.py``).
+written in Python by the 'stamps' step (``stamps_parameters.py``).
 """
 
 import logging
@@ -22,12 +22,13 @@ import sys
 from pathlib import Path
 
 from .bursts import build_stack
-from .stamps_parameters import build_parameters, geometry_from_rslc_par, read_par_value, write_parms_mat
+from .stamps_parameters import read_par_value
 
 logger = logging.getLogger(__name__)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
-STAMPS_BIN = REPOSITORY_ROOT / "third_party" / "StaMPS" / "bin"
+STAMPS_ROOT = REPOSITORY_ROOT / "third_party" / "StaMPS"
+STAMPS_BIN = STAMPS_ROOT / "bin"
 PREP_COMMAND = STAMPS_BIN / "mt_prep_snap"
 
 
@@ -96,15 +97,19 @@ def stamps_environment():
 
     The scripts need tcsh and gawk, which come from the conda environment of the
     running Python, even if the environment was not activated in the shell.
+    ``STAMPS`` (the StaMPS folder, normally set by StaMPS_CONFIG.bash) is only used
+    by mt_prep_snap's MATLAB call; without it tcsh stops that line with
+    "STAMPS: Undefined variable" instead of the harmless "matlab: Command not found".
     """
     env = os.environ.copy()
     env_bin = Path(sys.executable).parent
     env["PATH"] = os.pathsep.join([str(STAMPS_BIN), str(env_bin), env.get("PATH", "")])
+    env["STAMPS"] = str(STAMPS_ROOT)
     return env
 
 
 def run_stamps_prep(config):
-    """Pipeline step 'prep': PS candidates with mt_prep_snap, then parms.mat.
+    """Pipeline step 'prep': PS candidates with mt_prep_snap (old StaMPS results are removed first).
 
     Raises
     ------
@@ -139,10 +144,3 @@ def run_stamps_prep(config):
         env=stamps_environment(),
     )
     logger.info("mt_prep_snap created %s (log: %s)", ", ".join(result["patch_dirs"]), result["log_path"])
-
-    reference_par = config.stamps_dir / "rslc" / f"{stack.reference_date}.rslc.par"
-    wavelength, heading = geometry_from_rslc_par(reference_par)
-    parameters = build_parameters(prep.parameters, wavelength, heading)
-    parms_file = write_parms_mat(config.stamps_dir, parameters)
-    logger.info("Wrote %s (lambda %.5f m, heading %.2f deg, %d overrides from the config)",
-                parms_file, wavelength, heading, len(prep.parameters))

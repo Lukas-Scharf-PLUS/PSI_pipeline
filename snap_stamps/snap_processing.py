@@ -6,7 +6,7 @@ easy to follow, and so the reference date is prepared only once. For every
 secondary date:
 
     1. assemble a multi-burst SAFE from the CDSE burst zips      (phidown, safe_assembly.py)
-    2. TOPSAR-Split + Apply-Orbit-File                            (sarpyx GPT)
+    2. TOPSAR-Split + Apply-Orbit-File                            (one SNAP graph, sarpyx run_graph)
     3. Back-Geocoding + Enhanced Spectral Diversity (ESD)         coregistration on the reference
     4. Interferogram: flat-earth AND topographic phase removed,   + elevation and lat/lon bands
     5. TOPSAR-Deburst of the interferogram and of the coregistered SLCs
@@ -32,12 +32,14 @@ where it stopped.
 
 import contextlib
 import logging
+import multiprocessing
 import os
 import shutil
 import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from .aoi import buffered_aoi_wkt
 from .bursts import build_stack, write_stack_table
@@ -51,9 +53,13 @@ REFERENCE_FOLDER = "reference"
 DATES_FOLDER = "dates"
 DONE_MARKER = "done"
 ORBIT_TYPE = "Sentinel Precise (Auto Download)"  # finds the linked local files first
+ORBIT_POLY_DEGREE = 3  # SNAP default
 FIRST_BURST_INDEX = 1   # the assembled SAFE contains only the configured bursts,
 LAST_BURST_INDEX = 9999  # so the split keeps all of them
 EXPORT_SUBFOLDERS = ("rslc", "diff0", "geo", "dem")
+# "spawn" starts each worker as a fresh Python process. Python 3.14's Linux default
+# ("forkserver") needs a Unix socket, which sandboxed shells may forbid.
+WORKER_START_METHOD = "spawn"
 
 
 class SnapError(RuntimeError):
@@ -115,14 +121,64 @@ def _prepare_java_environment(settings):
     os.environ["JAVA_TOOL_OPTIONS"] = f"-Djava.io.tmpdir={settings.java_tmp_dir}"
 
 
+def split_orbit_graph(safe_path, output_path, swath, polarization):
+    """Return the SNAP graph XML: Read -> TOPSAR-Split -> Apply-Orbit-File -> Write (BEAM-DIMAP).
+
+    Why a graph instead of sarpyx's ``topsar_split``: the SAFE assembled by phidown
+    contains only one swath, and TOPSAR-Split rejects such products ("Source
+    product should be multi sub-swath SLC burst product") unless SNAP 14's
+    ``enableSingleSwathMode`` is set. sarpyx 1.0.1 does not offer that option, so
+    the graph is run with sarpyx's public ``run_graph``. Running both operators in
+    one graph also saves writing the split product to disk.
+    """
+    return f"""<graph id="split-orbit">
+  <version>1.0</version>
+  <node id="Read">
+    <operator>Read</operator>
+    <sources/>
+    <parameters><file>{escape(Path(safe_path).as_posix())}</file></parameters>
+  </node>
+  <node id="Split">
+    <operator>TOPSAR-Split</operator>
+    <sources><sourceProduct refid="Read"/></sources>
+    <parameters>
+      <subswath>{swath}</subswath>
+      <selectedPolarisations>{polarization}</selectedPolarisations>
+      <firstBurstIndex>{FIRST_BURST_INDEX}</firstBurstIndex>
+      <lastBurstIndex>{LAST_BURST_INDEX}</lastBurstIndex>
+      <enableSingleSwathMode>true</enableSingleSwathMode>
+    </parameters>
+  </node>
+  <node id="Orbit">
+    <operator>Apply-Orbit-File</operator>
+    <sources><sourceProduct refid="Split"/></sources>
+    <parameters>
+      <orbitType>{ORBIT_TYPE}</orbitType>
+      <polyDegree>{ORBIT_POLY_DEGREE}</polyDegree>
+      <continueOnFail>false</continueOnFail>
+    </parameters>
+  </node>
+  <node id="Write">
+    <operator>Write</operator>
+    <sources><sourceProduct refid="Orbit"/></sources>
+    <parameters>
+      <file>{escape(Path(output_path).as_posix())}</file>
+      <formatName>BEAM-DIMAP</formatName>
+    </parameters>
+  </node>
+</graph>
+"""
+
+
 def split_and_apply_orbit(safe_path, outdir, date, settings):
     """TOPSAR-Split (swath, polarization, all bursts) and Apply-Orbit-File; return the orbit product."""
+    outdir = Path(outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    output_path = outdir / f"{date}_orb.dim"
+    graph_path = outdir / f"{date}_split_orbit_graph.xml"
+    graph_path.write_text(split_orbit_graph(safe_path, output_path, settings.swath, settings.polarization))
     gpt = _gpt(safe_path, outdir, settings)
-    _require(gpt.topsar_split(subswath=settings.swath, selected_polarisations=[settings.polarization],
-                              first_burst_index=FIRST_BURST_INDEX, last_burst_index=LAST_BURST_INDEX,
-                              output_name=f"{date}_split"), gpt, "TOPSAR-Split")
-    return _require(gpt.apply_orbit_file(orbit_type=ORBIT_TYPE, continue_on_fail=False,
-                                         output_name=f"{date}_orb"), gpt, "Apply-Orbit-File")
+    return _require(gpt.run_graph(graph_path, output_path), gpt, "TOPSAR-Split + Apply-Orbit-File")
 
 
 def coregister(reference_product, secondary_product, outdir, pair_name, settings):
@@ -283,13 +339,22 @@ def _dem_no_data_value(dem_file):
     from osgeo import gdal
 
     gdal.UseExceptions()
-    value = gdal.Open(str(dem_file)).GetRasterBand(1).GetNoDataValue()
+    # Keep the dataset in a variable: a band of an already garbage-collected
+    # dataset is invalid in GDAL's Python bindings.
+    dataset = gdal.Open(str(dem_file))
+    value = dataset.GetRasterBand(1).GetNoDataValue()
     return 0.0 if value is None else float(value)
 
 
 def build_settings(config):
     """Collect the worker settings from the pipeline config."""
     snap_userdir = config.snap_dir / "snap_userdir"
+    if config.paths.dem_vertical_datum == "ellipsoid":
+        # sarpyx's topsar_coregistration has no externalDEMApplyEGM option, so SNAP's
+        # Back-Geocoding always adds the EGM96 geoid (~45 m around Vienna). The effect on
+        # the coregistration is far below a pixel; the interferogram step handles it correctly.
+        logger.warning("Back-Geocoding treats the ellipsoidal DEM as geoid heights "
+                       "(sarpyx limitation); the coregistration error from this is negligible")
     return SnapSettings(
         gpt=str(config.snap.gpt),
         memory=config.snap.memory,
@@ -342,7 +407,8 @@ def run_snap(config):
     waiting = list(todo)
     running = {}
     finished = 0
-    with ProcessPoolExecutor(max_workers=config.snap.parallel_pairs) as pool:
+    with ProcessPoolExecutor(max_workers=config.snap.parallel_pairs,
+                             mp_context=multiprocessing.get_context(WORKER_START_METHOD)) as pool:
         while waiting or running:
             # Start new dates only while a slot is free, and only with enough disk space:
             # dates that are already running still finish.

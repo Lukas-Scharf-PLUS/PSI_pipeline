@@ -54,6 +54,9 @@ Notes:
   (instead of `/bin/csh`, which would need `sudo apt install tcsh`).
 - Environment variables: only for the optional download step, `CDSE_USERNAME`
   and `CDSE_PASSWORD` (Copernicus Data Space account).
+- Internet: SNAP downloads its EGM96 geoid grid (`ww15mgh_b.zip`, 2.6 MB) from
+  `step.esa.int` on the first run into `<work_dir>/snap/snap_userdir/auxdata/dem/egm96/`.
+  On a machine without internet, copy the file there before the SNAP step.
 
 ## How to run
 
@@ -69,13 +72,19 @@ Steps (in this order; `--steps` selects some of them):
 | --- | --- | --- |
 | `download` | only with `download.enabled: true`: downloads bursts missing locally (phidown) | burst zips in `paths.burst_dir` |
 | `snap` | per date: assemble SAFE, split + orbit, coregistration (ESD), interferogram, deburst, subset, StaMPS export | `stamps/rslc`, `diff0`, `geo`, `dem` |
-| `prep` | StaMPS `mt_prep_snap`: PS candidates; writes `parms.mat` | `stamps/PATCH_*`, `stamps/parms.mat` |
-| `stamps` | pystamps: StaMPS steps 1–8 | `stamps/*.mat` |
+| `prep` | StaMPS `mt_prep_snap`: PS candidates | `stamps/PATCH_*` |
+| `stamps` | writes `parms.mat` from the config, then pystamps: StaMPS steps 1–8 | `stamps/parms.mat`, `stamps/*.mat` |
 | `export` | PS points with velocity and time series | `results/ps_points.parquet` |
 | `compare` | velocity comparison with EGMS (if `comparison.egms_file` is set) | `results/egms_comparison.json/.png` |
 
 The `snap` step is restartable: finished dates are marked (`snap/dates/<date>/done`)
 and skipped on the next run; a failed date does not stop the others.
+
+The `stamps` step works like StaMPS' `stamps(start, end)`: steps from
+`pystamps.start_step` to `end_step` are always recomputed (pystamps on its own
+would skip a step whose output file exists). To try other StaMPS parameters, e.g.
+for the unwrapping, change `stamps.parameters`, set `pystamps.start_step: 6` and
+run `--steps stamps export compare`; the candidate selection (`prep`) is kept.
 
 ### Configuration
 
@@ -88,7 +97,7 @@ One YAML file per run. `config/example.yaml` documents every option. Main sectio
   optional reference date (default: date nearest the middle of the period), excluded dates.
 - `snap`: path to `gpt`, memory/threads/cache per gpt call, dates in parallel, ESD on/off.
 - `stamps`: amplitude dispersion threshold, patches, StaMPS parameters by StaMPS name.
-- `pystamps`: step range, `native` (Rust) or `python` kernels.
+- `pystamps`: step range (steps from `start_step` on are recomputed), `native` (Rust) or `python` kernels.
 - `comparison`: EGMS file and column, grid size, alignment settings.
 - `storage`: minimum free disk space before a new SNAP date starts.
 
@@ -124,16 +133,16 @@ SNAP-StaMPS/
 │   ├── burst_download.py         step 'download' (phidown, optional)
 │   ├── safe_assembly.py          bursts of one date -> one SAFE (phidown + burstId workaround)
 │   ├── snap_orbits.py            links local orbit files into SNAP's auxdata layout
-│   ├── snap_processing.py        step 'snap' (sarpyx / SNAP gpt)
+│   ├── snap_processing.py        step 'snap' (sarpyx / SNAP gpt, split+orbit graph)
 │   ├── stamps_parameters.py      StaMPS default parameters -> parms.mat (replaces MATLAB)
 │   ├── stamps_prep.py            step 'prep' (mt_prep_snap via sarpyx)
-│   ├── pystamps_step.py          step 'stamps' (pystamps steps 1-8)
+│   ├── pystamps_step.py          step 'stamps' (parms.mat, pystamps steps 1-8)
 │   ├── ps_export.py              step 'export' (GeoParquet points)
 │   ├── egms_comparison.py        step 'compare' (EGMS)
 │   ├── storage.py                disk space guard and storage log
 │   ├── shell.py                  runs external programs with logging
 │   └── versions.py               versions.json of every run
-├── tests/                        pytest unit tests
+├── tests/                        pytest unit tests (one test_<module>.py per module)
 ├── third_party/StaMPS/           (not in git) StaMPS checkout with the built tools
 └── runs/                         (not in git) one folder per run
 ```
@@ -146,10 +155,11 @@ runs/<name>/
 ├── stack.csv              dates, reference date and burst zips
 ├── logs/                  pipeline.log, storage.csv, versions.json, mt_prep_snap.log, pystamps.log
 ├── snap/
-│   ├── snap_userdir/      SNAP's user folder for this run (linked orbit files)
+│   ├── snap_userdir/      SNAP's user folder for this run (linked orbit files, EGM96 grid)
 │   ├── reference/         reference date after split + orbit (kept)
 │   └── dates/<date>/      per-date work folder and snap.log (products deleted after export)
 ├── stamps/                StaMPS dataset: rslc/ diff0/ geo/ dem/ (SNAP export), PATCH_*/, *.mat
+├── pystamps_home/         HOME of the pystamps process (its cache, see known issue 10)
 └── results/               ps_points.parquet, egms_comparison.json/.png
 ```
 
@@ -177,8 +187,9 @@ CDSE burst zips ─► phidown merge ─► SNAP (via sarpyx) ─► StaMPS expo
 4. **StaMPS steps 1–8 (pystamps).** Phase noise estimation and PS selection
    (steps 2–4), merging of patches (5), 3-D unwrapping with SNAPHU (6),
    estimation of the DEM/look-angle error (7) and the mean velocity (8).
-   The StaMPS parameters are StaMPS' own defaults, written to `parms.mat` by
-   `stamps_parameters.py` (StaMPS would call MATLAB for that).
+   The StaMPS parameters are StaMPS' own defaults plus the overrides in
+   `stamps.parameters`, written to `parms.mat` by `stamps_parameters.py` at the
+   start of the `stamps` step (StaMPS would call MATLAB for that).
 5. **Export.** StaMPS' "v-do" product: unwrapped phase minus DEM-error phase,
    minus a plane per interferogram, referenced to the mean of all PS, in mm
    (positive = towards the satellite, as in EGMS).
@@ -217,7 +228,60 @@ Found while building this pipeline; each is worked around here and should be rep
 6. **StaMPS `mt_prep_snap` calls MATLAB** once (default parameters); without
    MATLAB this prints "matlab: Command not found" and continues. Harmless here,
    because `parms.mat` is written in Python.
+7. **sarpyx 1.0.1 + SNAP 14 – TOPSAR-Split rejects burst SAFEs.** A SAFE merged
+   from CDSE bursts contains one swath only. SNAP's TOPSAR-Split refuses it
+   ("Source product should be multi sub-swath SLC burst product") unless SNAP 14's
+   new option `enableSingleSwathMode` is set, and sarpyx's `topsar_split` has no
+   such argument (it was written for SNAP 13). *Workaround:* `snap_processing.py`
+   runs Read → TOPSAR-Split (single-swath mode) → Apply-Orbit-File → Write as one
+   small graph through sarpyx's public `run_graph`. This also saves writing the
+   split product to disk.
+8. **sarpyx 1.0.1 – no `externalDEMApplyEGM` for Back-Geocoding.** `topsar_coregistration`
+   leaves SNAP's default (apply EGM96), so an external DEM is always read as
+   heights above the geoid. Correct for the Copernicus DEM (EGM2008; SNAP only
+   knows EGM96, a difference of a few decimetres around Vienna). With an
+   ellipsoidal DEM the coregistration heights would be ~45 m too high, which
+   moves the coregistration by far less than a pixel; the interferogram step
+   sets the option correctly. The pipeline logs a warning in that case.
+9. **StaMPS C++ tools – byte swap broken with modern GCC.** In `calamp.c`,
+   `selpsc_patch.c` and `selsbc_patch.c` the byte-swap helpers are declared `int`
+   but return nothing. GCC 15 at `-O3` then drops the swap, so SNAP's big-endian
+   SLCs are read wrongly: `calamp` reports "Mean amplitude = inf" (and 0 for the
+   reference), no candidates are selected and `selpsc_patch` crashes.
+   *Workaround:* `scripts/install_stamps_tools.sh` declares these helpers `void`
+   before compiling. `mt_prep_snap` also needs the variable `STAMPS` (set by the
+   pipeline to `third_party/StaMPS`).
+10. **pystamps 0.1.2 – fixed cache folder.** Step 2 caches random-phase histograms
+    in `~/.cache/pystamps` (`Path.home()`, not configurable).
+    *Workaround:* the pipeline runs pystamps with `HOME=<work_dir>/pystamps_home`,
+    so the cache stays in the run folder.
+11. **SNAP StampsExport – rounded geometry.** The `.rslc.par` files contain the
+    pixel spacings rounded to whole metres (`range_pixel_spacing: 2` instead of
+    2.33 m) and the same value for near, centre and far range. pystamps uses
+    them for the look angle of each pixel; for a small AOI (a few km) the effect
+    is negligible. Not worked around.
+
+Not a tool issue, but good to know: Python 3.14 starts worker processes with
+"forkserver" by default, which needs a Unix socket; some sandboxes forbid that.
+The SNAP step therefore uses the "spawn" start method.
 
 ## Results
 
-_To be filled in after the smoke test and the 2020–2024 run (runtime, storage, number of PS, EGMS comparison)._
+Machine: WSL2, 16 cores, 23 GB RAM; SNAP 14.0.0, sarpyx 1.0.1, phidown 0.1.33, pystamps-insar 0.1.2.
+
+### Smoke test (`config/smoke_asc073.yaml`, 2026-12-09)
+
+5 dates (2020-01-06 … 2020-01-30, reference 2020-01-18), 2 bursts of IW1, AOI subset 1062 × 517 pixels.
+
+| Step | Runtime | Result |
+| --- | --- | --- |
+| `snap` | 5 min (reference 5 s; 2.5 min per pair, 2 pairs in parallel) | 4 interferograms; 4.3 GB temporary files per running pair |
+| `prep` | < 1 min | 373 669 candidates (68 % of the pixels: with 5 images the amplitude dispersion means little) |
+| `stamps` | 4 min (step 3, PS selection: 3 min) | 255 511 PS |
+| `export` + `compare` | < 1 min | runs; the velocities of 24 days are noise (EGMS r ≈ 0), as expected |
+
+Run folder after all steps: 0.9 GB.
+
+### 2020–2024 (`config/vienna_asc073_2020_2024.yaml`)
+
+_Running: 208 dates (2020-01-06 … 2024-12-28, reference 2022-06-30)._

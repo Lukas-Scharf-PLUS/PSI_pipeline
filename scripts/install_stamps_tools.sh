@@ -31,6 +31,20 @@ fi
 git -C "${TARGET}" fetch --quiet --depth 1 origin "${STAMPS_COMMIT}"
 git -C "${TARGET}" checkout --quiet --force FETCH_HEAD
 
+# StaMPS declares its byte-swap helpers (cfloatswap, floatswap, ...) as 'int' but
+# never returns a value. In C++ that is undefined behaviour, and modern GCC at -O3
+# compiles them so that the swap silently does not happen: calamp then reports
+# "Mean amplitude = inf" for SNAP's big-endian SLCs and selpsc_patch crashes.
+# Their return value is never used, so declaring them 'void' is the minimal fix.
+SWAP_SOURCES="calamp.c selpsc_patch.c selsbc_patch.c"
+for source in ${SWAP_SOURCES}; do
+    sed -i -E 's/^int ((c?short|c?float|long)swap)\(/void \1(/' "${TARGET}/src/${source}"
+    if grep -Eq '^int (c?short|c?float|long)swap\(' "${TARGET}/src/${source}"; then
+        echo "ERROR: could not fix the swap functions in ${source}" >&2
+        exit 1
+    fi
+done
+
 # 'install' copies the programs into ../bin (= third_party/StaMPS/bin) and cleans up.
 make -C "${TARGET}/src" PROGS="${PROGRAMS}" install
 
