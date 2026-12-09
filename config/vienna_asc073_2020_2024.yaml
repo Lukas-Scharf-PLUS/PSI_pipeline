@@ -1,0 +1,33 @@
+# Ascending track 73, 2020-2024, central Vienna: test run for the comparison with
+# EGMS L2A 073 2020-2024 (same period as the EGMS velocity column VEL_20200101_20241231).
+# Run with:  python -m snap_stamps run config/vienna_asc073_2020_2024.yaml
+
+paths:
+  burst_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/bursts
+  orbit_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/orbits
+  # Copernicus DEM GLO-30 (heights above the EGM2008 geoid), as in the isce2-dolphin-mintpy test
+  dem_file: /home/lukas/projects/ADUCAT/data/dem/cop_dem.tif
+  dem_vertical_datum: egm2008
+  work_dir: runs/vienna_asc073_2020_2024
+
+aoi:
+  # Same test area as isce2-dolphin-mintpy/config/test_asc073.yaml (only in IW1 on track 73)
+  bbox: [48.17229133, 48.2238674, 16.34362814, 16.37115647]
+  buffer_m: 500
+
+stack:
+  swath: IW1
+  burst_ids: [154935, 154936]         # the AOI lies in 154936 and the overlap with 154935
+  polarization: VV
+  start_date: "20200101"
+  end_date: "20241231"
+  relative_orbit: 73
+
+snap:
+  parallel_pairs: 2
+  memory: 8G
+  threads: 8
+
+comparison:
+  egms_file: /home/lukas/projects/ADUCAT/data/EGMS/vienna/EGMS_L2A_073_2020_2024.parquet
+  velocity_column: VEL_20200101_20241231

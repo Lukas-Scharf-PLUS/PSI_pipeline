@@ -1,0 +1,64 @@
+# Example configuration for the SNAP (sarpyx) -> StaMPS (pystamps) pipeline.
+# Run with:  python -m snap_stamps run config/example.yaml
+# Every option not given here uses the default shown. Unknown options are an error.
+
+paths:
+  burst_dir: /path/to/bursts          # CDSE burst zips (S1?_SLC_<date>T<time>_<burst>_<IW>_<pol>_*.zip), searched recursively
+  orbit_dir: /path/to/orbits          # precise orbit files (*POEORB*.EOF), searched recursively
+  dem_file: /path/to/dem.tif          # GeoTIFF in lat/lon covering the full bursts (ESD uses the burst overlap)
+  dem_vertical_datum: egm2008         # REQUIRED: egm2008 (Copernicus DEM), egm96 (SRTM) or ellipsoid
+                                      # geoid heights get SNAP's EGM96 correction, ellipsoidal heights none
+  work_dir: runs/example              # all results go here (snap/, stamps/, results/, logs/)
+
+aoi:
+  bbox: [48.172, 48.224, 16.344, 16.371]   # [south, north, west, east] in degrees
+  file: null                                # vector file (gpkg/geojson/shp); its bbox replaces 'bbox'
+  buffer_m: 500                             # margin around the AOI for the SNAP subset
+
+stack:
+  swath: IW1                          # one swath per run
+  burst_ids: [154935, 154936]         # consecutive ESA burst IDs (>= 2 for ESD)
+  polarization: VV
+  start_date: "20200101"              # inclusive
+  end_date: "20241231"                # inclusive
+  relative_orbit: 73                  # only needed for the download step
+  reference_date: null                # YYYYMMDD; default: date nearest the middle of the period
+  exclude_dates: []                   # dates to leave out, e.g. ["20210315"]
+
+download:
+  enabled: false                      # fetch missing bursts from CDSE (needs CDSE_USERNAME / CDSE_PASSWORD)
+
+snap:
+  gpt: ~/esa-snap14/bin/gpt           # ESA SNAP 14 graph processing tool
+  memory: 8G                          # Java heap per gpt call
+  threads: 8                          # threads per gpt call
+  cache_size: 4G                      # SNAP tile cache per gpt call
+  parallel_pairs: 2                   # dates processed at the same time (memory: parallel_pairs x memory)
+  esd: true                           # Enhanced Spectral Diversity
+  keep_intermediate: false            # keep per-date SNAP products (several GB per date!)
+  timeout_seconds: 7200               # per gpt call
+
+stamps:                               # mt_prep_snap (PS candidates) and StaMPS parameters
+  da_threshold: 0.4                   # amplitude dispersion threshold for PS candidates
+  range_patches: 1
+  azimuth_patches: 1
+  range_overlap: 50
+  azimuth_overlap: 50
+  parameters: {}                      # StaMPS parameters by StaMPS name, e.g. {max_topo_err: 30, scla_deramp: "y"}
+                                      # defaults: snap_stamps/stamps_parameters.py (StaMPS 4.1-beta)
+
+pystamps:
+  start_step: 1                       # StaMPS steps 1-8
+  end_step: 8
+  kernels: native                     # native (compiled Rust) or python (reference code)
+  cpu_workers: 0                      # 0 = all CPUs
+
+comparison:                           # EGMS comparison, same method as the ADUCAT validation
+  egms_file: null                     # e.g. EGMS_L2A_073_2020_2024.parquet; null = skip
+  velocity_column: VEL_20200101_20241231
+  grid_size_m: 40                     # velocities are compared as 40 m cell means
+  stable_tolerance_mm_yr: 1.0         # alignment on cells within +-1 mm/yr of each dataset's offset
+  stable_min_points: 2                # cells need >= 2 points in both datasets for the alignment
+
+storage:
+  min_free_gb: 30                     # no new SNAP date starts with less free disk space

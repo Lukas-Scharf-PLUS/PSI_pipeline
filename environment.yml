@@ -1,0 +1,42 @@
+# Conda environment for the SNAP -> StaMPS (sarpyx + pystamps) pipeline.
+# Only the packages the pipeline actually uses are listed.
+#
+# Create it with:   mamba env create -f environment.yml
+#
+# ESA SNAP itself is NOT installed here: install the official ESA SNAP 14
+# (Sentinel toolboxes) separately and point 'snap.gpt' in the config at its gpt
+# (default ~/esa-snap14/bin/gpt). See README.md, "Installation".
+name: snap-stamps
+channels:
+  - conda-forge
+dependencies:
+  # pystamps-insar 0.1.2 ships its compiled (Rust) wheel for Python 3.14 only;
+  # any other Python would need a Rust toolchain to build it from source.
+  - python=3.14
+  - numpy
+  - scipy
+  - pandas
+  - h5py           # reads pystamps' MATLAB v7.3 (.mat) outputs
+  - pyyaml         # pipeline config
+  - pyarrow        # parquet export and EGMS comparison
+  - gdal
+  - pyproj
+  - shapely
+  - geopandas      # AOI files and EGMS comparison
+  - matplotlib     # quick-look plots
+  - tifffile       # phidown[sentinel1]: writes the merged burst measurement TIFFs
+  - s5cmd          # phidown: S3 downloads from CDSE (only for missing bursts)
+  - tcsh           # StaMPS' mt_prep_snap / mt_extract_cands are csh scripts
+  - gawk           # used inside the StaMPS csh scripts
+  - snaphu         # bundles the SNAPHU executable that pystamps calls in step 6 (unwrapping)
+  - triangle       # Delaunay networks in pystamps steps 4/7 (as in StaMPS; scipy fallback otherwise)
+  - make           # builds the StaMPS C++ tools (scripts/install_stamps_tools.sh)
+  - cxx-compiler
+  - pytest
+  - pip
+  - pip:
+      # ESA Phi-lab tools, pinned to the versions this pipeline was written for.
+      - sarpyx==1.0.1                 # SNAP GPT wrapper with the SNAP2StaMPS recipe
+      - phidown[sentinel1]==0.1.33    # CDSE burst search/download and burst-to-SAFE merge
+      # The PyPI package "pystamps" is an unrelated 2017 project: the ESA tool is pystamps-insar.
+      - pystamps-insar==0.1.2         # StaMPS steps 1-8 in Python/Rust (no MATLAB)

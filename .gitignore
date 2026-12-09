@@ -1,0 +1,12 @@
+# Processing outputs and local environments
+runs/
+.conda_env/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# StaMPS checkout and compiled tools (rebuilt with scripts/install_stamps_tools.sh)
+third_party/
+
+# Personal Claude Code settings
+.claude/settings.local.json

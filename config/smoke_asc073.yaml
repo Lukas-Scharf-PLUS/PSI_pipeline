@@ -1,0 +1,33 @@
+# Smoke test: 5 dates (January 2020, S1A + S1B), ascending track 73, central Vienna.
+# Checks that every step runs; 5 dates are far too few for meaningful PS results.
+# Run with:  python -m snap_stamps run config/smoke_asc073.yaml --steps snap prep stamps
+
+paths:
+  burst_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/bursts
+  orbit_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/orbits
+  # Copernicus DEM GLO-30 (heights above the EGM2008 geoid), as in the isce2-dolphin-mintpy test
+  dem_file: /home/lukas/projects/ADUCAT/data/dem/cop_dem.tif
+  dem_vertical_datum: egm2008
+  work_dir: runs/smoke_asc073
+
+aoi:
+  # Same test area as isce2-dolphin-mintpy/config/test_asc073.yaml (only in IW1 on track 73)
+  bbox: [48.17229133, 48.2238674, 16.34362814, 16.37115647]
+  buffer_m: 500
+
+stack:
+  swath: IW1
+  burst_ids: [154935, 154936]         # the AOI lies in 154936 and the overlap with 154935
+  polarization: VV
+  start_date: "20200101"
+  end_date: "20200131"
+  relative_orbit: 73
+
+snap:
+  parallel_pairs: 2
+  memory: 8G
+  threads: 8
+
+pystamps:
+  start_step: 1
+  end_step: 8
