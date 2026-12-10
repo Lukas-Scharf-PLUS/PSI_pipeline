@@ -40,8 +40,8 @@ snap:
 
 stamps:                               # mt_prep_snap (PS candidates) and StaMPS parameters
   da_threshold: 0.4                   # amplitude dispersion threshold for PS candidates
-  range_patches: 1
-  azimuth_patches: 1
+  range_patches: 1                    # patches split the AOI for StaMPS steps 1-4 (memory scales with
+  azimuth_patches: 1                  # PS per patch x interferograms); step 5 merges them again
   range_overlap: 50
   azimuth_overlap: 50
   parameters: {}                      # StaMPS parameters by StaMPS name, e.g. {max_topo_err: 30, scla_deramp: "y"}
@@ -51,7 +51,14 @@ pystamps:
   start_step: 1                       # StaMPS steps 1-8
   end_step: 8
   kernels: native                     # native (compiled Rust) or python (reference code)
-  cpu_workers: 0                      # 0 = all CPUs
+  cpu_workers: 0                      # CPU threads of pystamps and its Rust kernels; 0 = all CPUs
+                                      # (fewer threads also need less memory in step 4)
+  parallel_patches: 4                 # patches processed at the same time in step 3 (one CPU core and
+                                      # little memory per patch); all other steps: one patch at a time
+  memory_limit_gb: null               # memory limit of pystamps; null = 75 % of the RAM (in step 3
+                                      # split between the patches that run at the same time).
+                                      # A step that needs more stops with an error instead of
+                                      # exhausting the machine (on WSL that crashes Linux).
 
 comparison:                           # EGMS comparison, same method as the ADUCAT validation
   egms_file: null                     # e.g. EGMS_L2A_073_2020_2024.parquet; null = skip

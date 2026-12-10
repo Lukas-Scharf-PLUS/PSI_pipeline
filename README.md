@@ -86,6 +86,25 @@ would skip a step whose output file exists). To try other StaMPS parameters, e.g
 for the unwrapping, change `stamps.parameters`, set `pystamps.start_step: 6` and
 run `--steps stamps export compare`; the candidate selection (`prep`) is kept.
 
+### Looking at the results in the InSAR viewer
+
+The [InSAR_viewer](../InSAR_viewer) repository shows `results/ps_points.parquet`
+on a map, with the time series of a clicked point. It recognises the file
+(schema `snap-stamps`: colour by `velocity_mm_yr`, units mm and mm/yr). Every run
+writes a file with the same name, so give each one its own dataset name
+(`<sensor>_<direction>_<track>_<swath>_<pol>_<first date>_<last date>_<area>_snap_stamps`):
+
+```bash
+conda activate insar-viewer
+cd ../InSAR_viewer
+python -m insar_viewer.prepare_cache \
+    ../SNAP-StaMPS/runs/vienna_asc073_2020_2024/results/ps_points.parquet \
+    --name S1_ASC_073_IW1_VV_20200106_20241228_vienna_snap_stamps
+python -m insar_viewer.server        # then open http://127.0.0.1:8000
+```
+
+After a rerun of the pipeline, rebuild the dataset with `--overwrite`.
+
 ### Configuration
 
 One YAML file per run. `config/example.yaml` documents every option. Main sections:
@@ -96,8 +115,12 @@ One YAML file per run. `config/example.yaml` documents every option. Main sectio
 - `stack`: swath, consecutive burst IDs (≥ 2 for ESD), polarization, period,
   optional reference date (default: date nearest the middle of the period), excluded dates.
 - `snap`: path to `gpt`, memory/threads/cache per gpt call, dates in parallel, ESD on/off.
-- `stamps`: amplitude dispersion threshold, patches, StaMPS parameters by StaMPS name.
-- `pystamps`: step range (steps from `start_step` on are recomputed), `native` (Rust) or `python` kernels.
+- `stamps`: amplitude dispersion threshold, patches (the memory of StaMPS steps 1–4 grows
+  with the PS per patch × interferograms), StaMPS parameters by StaMPS name.
+- `pystamps`: step range (steps from `start_step` on are recomputed), `native` (Rust) or
+  `python` kernels, kernel threads (`cpu_workers`), patches at the same time in step 3
+  (`parallel_patches`) and a memory limit (`memory_limit_gb`, default 75 % of the RAM;
+  a step that needs more stops with an error).
 - `comparison`: EGMS file and column, grid size, alignment settings.
 - `storage`: minimum free disk space before a new SNAP date starts.
 
@@ -260,6 +283,18 @@ Found while building this pipeline; each is worked around here and should be rep
     2.33 m) and the same value for near, centre and far range. pystamps uses
     them for the look angle of each pixel; for a small AOI (a few km) the effect
     is negligible. Not worked around.
+12. **pystamps 0.1.2 – step 4 (weeding) needs a lot of memory.** The kernel keeps
+    several arrays of size edges × interferograms (complex, not in chunks), with
+    buffers per thread. One patch of 148k PS × 207 interferograms needed more than
+    the 23 GB of the test machine: WSL crashed twice. In addition, pystamps runs
+    steps 3–5 for all patches at the same time in separate processes, so patches
+    alone do not lower the peak.
+    *Workaround:* 2 × 2 StaMPS patches in the Vienna config. The pipeline starts
+    pystamps once per group of steps: step 3 (one core and little memory per patch)
+    with `pystamps.parallel_patches` patches at once, all other steps with one patch
+    at a time (the kernels still use all threads). Every start gets a memory limit
+    (`pystamps.memory_limit_gb`, split between the patches running at once), so a
+    step that is too large stops with an error instead of crashing the machine.
 
 Not a tool issue, but good to know: Python 3.14 starts worker processes with
 "forkserver" by default, which needs a Unix socket; some sandboxes forbid that.
@@ -284,4 +319,47 @@ Run folder after all steps: 0.9 GB.
 
 ### 2020–2024 (`config/vienna_asc073_2020_2024.yaml`)
 
-_Running: 208 dates (2020-01-06 … 2024-12-28, reference 2022-06-30)._
+208 dates (2020-01-06 … 2024-12-28, reference 2022-06-30), AOI subset 1073 × 517 pixels.
+
+| Step | Runtime | Result |
+| --- | --- | --- |
+| `snap` | 5 h 50 min (about 2.6 min per pair, 2 pairs in parallel) | 207 interferograms, no failed date |
+| `prep` | 20 s | 147 563 candidates in one patch (27 % of the pixels); with 2 × 2 patches 198 816 incl. overlaps |
+| `stamps` | 1 h 53 min (2 × 2 patches, one patch at a time) | 147 231 PS after merging the patches |
+| `export` + `compare` | 9 s | EGMS: r 0.73, RMSE 0.78 mm/yr (see below) |
+
+pystamps steps of the `stamps` run (2026-12-10, 2 × 2 patches, still one patch at a time
+in step 3, see known issue 12):
+
+| pystamps step | Runtime | Result |
+| --- | --- | --- |
+| 1–2 (load, phase noise) | 1.5 min per patch | 45 556 … 54 584 candidates per patch |
+| 3 (PS selection) | 23–29 min per patch, 1 h 43 min in total | keeps 99.9 % of the candidates |
+| 4 (weeding) | about 1 min per patch | keeps 99.8 %; lowest free RAM 10.4 GB (before: WSL crash) |
+| 5–8 (merge, unwrapping, SCLA, filtering) | 1 min | 147 231 PS, 208 interferograms |
+
+Step 3 runs on all patches at once from the next run on (`pystamps.parallel_patches`),
+which should bring the `stamps` step down to about 40 min.
+Steps 3 and 4 keep almost all candidates. That looks suspicious, but fits the data:
+with 208 images an amplitude dispersion below 0.4 is a strict pre-selection, and the
+temporal coherence of the PS is high (median 0.91, 1st percentile 0.58).
+
+EGMS comparison (EGMS L2A 073 2020–2024, 40 m cells inside the AOI, after removing the
+offset between the two reference points):
+
+| Cells used | N | RMSE | NMAD | r | within ±2 mm/yr |
+| --- | --- | --- | --- | --- | --- |
+| all common cells | 6 415 | 0.78 mm/yr | 0.53 mm/yr | 0.73 | 97 % |
+| ≥ 5 points of each dataset | 4 713 | 0.66 mm/yr | 0.48 mm/yr | 0.77 | 98 % |
+| ≥ 10 points of each dataset | 2 258 | 0.61 mm/yr | 0.46 mm/yr | 0.78 | 98 % |
+
+Inside the AOI we have 61 987 PS, EGMS has 91 116. In cells where EGMS shows more than
+about 2 mm/yr of subsidence, our velocities are smaller (points above the 1:1 line in
+`results/egms_comparison.png`). TODO: find out whether this comes from the spatial
+filtering of pystamps step 8 or from the different processing.
+
+Time per SNAP pair (2 pairs in parallel): SAFE assembly 4 s, split + orbit 5 s,
+Back-Geocoding + ESD 82 s, interferogram 43 s, deburst + subset 16 s, StampsExport 7 s.
+Run folder: 2.5 GB after `prep`, 8.1 GB after all steps (`stamps/` 7.0 GB,
+`pystamps_home/` cache 0.5 GB, `snap/` 0.5 GB, `results/` 0.2 GB); the temporary SNAP
+products of a running pair (about 4.3 GB) are deleted after each date.

@@ -29,6 +29,11 @@ snap:
   threads: 8
 
 stamps:
+  # 2 x 2 patches: pystamps' step 4 (weeding) keeps several arrays of size
+  # edges x interferograms in memory. With one patch (148k PS x 207 interferograms)
+  # it needed more than the 23 GB of the test machine and crashed WSL.
+  range_patches: 2
+  azimuth_patches: 2
   parameters:
     # The AOI is only ~4 x 7 km: with StaMPS' default 200 m unwrapping grid it has
     # 21 cells across, fewer than the 32-cell Goldstein filter window of step 6.

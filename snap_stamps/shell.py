@@ -9,6 +9,7 @@ SNAP's gpt is not started here: sarpyx starts it (see ``snap_processing.py``).
 """
 
 import logging
+import resource
 import subprocess
 import sys
 from pathlib import Path
@@ -20,7 +21,14 @@ class CommandFailedError(RuntimeError):
     """Raised when an external command exits with a non-zero status."""
 
 
-def run_command(command, log_file, cwd=None, env=None, echo=False):
+def _address_space_limiter(limit_bytes):
+    """Return a function that limits the address space of the process it runs in (for ``preexec_fn``)."""
+    def limit():
+        resource.setrlimit(resource.RLIMIT_AS, (limit_bytes, limit_bytes))
+    return limit
+
+
+def run_command(command, log_file, cwd=None, env=None, echo=False, memory_limit_bytes=None):
     """Run one external command and append its output to a log file.
 
     Parameters
@@ -35,6 +43,10 @@ def run_command(command, log_file, cwd=None, env=None, echo=False):
         Full environment for the command. Defaults to the current environment.
     echo : bool
         Also print the command output live to the terminal.
+    memory_limit_bytes : int, optional
+        Limit for the address space (virtual memory) of the command and of each
+        process it starts. An allocation beyond it fails inside the command, so the
+        command stops with an error instead of exhausting the machine's memory.
 
     Raises
     ------
@@ -57,6 +69,7 @@ def run_command(command, log_file, cwd=None, env=None, echo=False):
             stderr=subprocess.STDOUT,
             text=True,
             errors="replace",
+            preexec_fn=_address_space_limiter(memory_limit_bytes) if memory_limit_bytes else None,
         )
         for line in process.stdout:
             log.write(line)

@@ -71,3 +71,15 @@ def test_invalid_date_is_rejected(config_file):
         load_config(config_file(stack={"start_date": "2020-13-01"}))
     with pytest.raises(ConfigError, match="YYYYMMDD"):
         load_config(config_file(stack={"start_date": "January 2020"}))
+
+
+@pytest.mark.parametrize("options", [{"memory_limit_gb": 0}, {"memory_limit_gb": -4}, {"cpu_workers": -1},
+                                     {"parallel_patches": 0}])
+def test_invalid_pystamps_resources_are_rejected(config_file, options):
+    with pytest.raises(ConfigError):
+        load_config(config_file(pystamps=options))
+
+
+def test_pystamps_memory_limit_default_and_explicit(config_file):
+    assert load_config(config_file()).pystamps.memory_limit_gb is None  # = 75 % of the RAM
+    assert load_config(config_file(pystamps={"memory_limit_gb": 12})).pystamps.memory_limit_gb == 12

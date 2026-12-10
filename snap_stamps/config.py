@@ -111,7 +111,12 @@ class PystampsConfig:
     start_step: int = PYSTAMPS_FIRST_STEP
     end_step: int = PYSTAMPS_LAST_STEP
     kernels: str = "native"   # native = compiled Rust kernels of pystamps-insar, python = reference code
-    cpu_workers: int = 0      # 0 = all CPUs
+    cpu_workers: int = 0      # CPU threads of pystamps and its Rust kernels; 0 = all CPUs
+    parallel_patches: int = 4  # patches processed at the same time in step 3 (one core, little memory each)
+    # Upper limit for the memory (address space) of the pystamps process, in GB. A step
+    # that needs more stops with an error instead of exhausting the machine (on WSL that
+    # crashes the whole Linux VM). None = 75 % of the RAM.
+    memory_limit_gb: float | None = None
 
 
 @dataclass
@@ -243,6 +248,12 @@ def _validate(config):
         raise ConfigError("pystamps.start_step/end_step must satisfy 1 <= start <= end <= 8")
     if config.pystamps.kernels not in VALID_PYSTAMPS_KERNELS:
         raise ConfigError(f"pystamps.kernels must be one of {VALID_PYSTAMPS_KERNELS}")
+    if config.pystamps.parallel_patches < 1:
+        raise ConfigError("pystamps.parallel_patches must be at least 1")
+    if config.pystamps.cpu_workers < 0:
+        raise ConfigError("pystamps.cpu_workers must be 0 (all CPUs) or a positive number")
+    if config.pystamps.memory_limit_gb is not None and config.pystamps.memory_limit_gb <= 0:
+        raise ConfigError("pystamps.memory_limit_gb must be positive (or left out for 75 % of the RAM)")
     unknown = sorted(set(config.stamps.parameters) - set(STAMPS_PS_DEFAULTS) - {"lambda", "heading"})
     if unknown:
         raise ConfigError(f"Unknown StaMPS parameter(s) in stamps.parameters: {', '.join(unknown)}")
