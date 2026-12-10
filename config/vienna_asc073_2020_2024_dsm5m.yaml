@@ -1,0 +1,48 @@
+# Ascending track 73, 2020-2024, central Vienna, with the 5 m city DSM instead of the
+# 30 m Copernicus DEM (otherwise the same as vienna_asc073_2020_2024.yaml), to see
+# whether the DSM improves the PS selection, the heights and the positions.
+# Run with:  python -m snap_stamps run config/vienna_asc073_2020_2024_dsm5m.yaml
+
+paths:
+  burst_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/bursts
+  orbit_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/orbits
+  # dem_preparation output: BEV airborne-laser DSM (1 m, averaged to 5 m) inside Vienna,
+  # Copernicus GLO-30 around it, heights above the WGS84 ellipsoid. 3.4 GB; the snap step
+  # uses two small copies (snap/dem/, ~0.04 GB each): 1" over the bursts for the
+  # coregistration, 5 m over the AOI for the topographic phase, heights and lat/lon.
+  dem_file: /home/lukas/projects/ADUCAT/data/dem/dem_preparation/output/vienna_bevdsm_cop30_ellipsoid_5m.tif
+  dem_vertical_datum: ellipsoid
+  work_dir: runs/vienna_asc073_2020_2024_dsm5m
+
+aoi:
+  # Same test area as isce2-dolphin-mintpy/config/test_asc073.yaml (only in IW1 on track 73)
+  bbox: [48.17229133, 48.2238674, 16.34362814, 16.37115647]
+  buffer_m: 500
+
+stack:
+  swath: IW1
+  burst_ids: [154935, 154936]         # the AOI lies in 154936 and the overlap with 154935
+  polarization: VV
+  start_date: "20200101"
+  end_date: "20241231"
+  relative_orbit: 73
+
+snap:
+  parallel_pairs: 2
+  memory: 6G                          # 2 pairs x 6 GB heap fit in the 23 GB of this machine
+  threads: 8
+
+stamps:
+  # 2 x 2 patches: pystamps' step 4 (weeding) keeps several arrays of size
+  # edges x interferograms in memory. With one patch (148k PS x 207 interferograms)
+  # it needed more than the 23 GB of the test machine and crashed WSL.
+  range_patches: 2
+  azimuth_patches: 2
+  parameters:
+    # The AOI is only ~4 x 7 km: with StaMPS' default 200 m unwrapping grid it has
+    # 21 cells across, fewer than the 32-cell Goldstein filter window of step 6.
+    unwrap_grid_size: 100
+
+comparison:
+  egms_file: /home/lukas/projects/ADUCAT/data/EGMS/vienna/EGMS_L2A_073_2020_2024.parquet
+  velocity_column: VEL_20200101_20241231

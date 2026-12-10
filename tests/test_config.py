@@ -83,3 +83,17 @@ def test_invalid_pystamps_resources_are_rejected(config_file, options):
 def test_pystamps_memory_limit_default_and_explicit(config_file):
     assert load_config(config_file()).pystamps.memory_limit_gb is None  # = 75 % of the RAM
     assert load_config(config_file(pystamps={"memory_limit_gb": 12})).pystamps.memory_limit_gb == 12
+
+
+def test_atmosphere_filter_is_on_by_default(config_file):
+    assert load_config(config_file()).export.atmosphere_filter
+    assert not load_config(config_file(export={"atmosphere_filter": False})).export.atmosphere_filter
+
+
+@pytest.mark.parametrize("parameters", [{"scn_deramp_ifg": [3, 4]}, {"scn_kriging_flag": "y"},
+                                        {"scn_wavelength": 0}])
+def test_unsupported_atmosphere_filter_options_are_rejected(config_file, parameters):
+    with pytest.raises(ConfigError, match="scn_"):
+        load_config(config_file(stamps={"parameters": parameters}))
+    # Without the filter the export does not use them.
+    load_config(config_file(stamps={"parameters": parameters}, export={"atmosphere_filter": False}))

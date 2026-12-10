@@ -6,8 +6,12 @@ paths:
   burst_dir: /path/to/bursts          # CDSE burst zips (S1?_SLC_<date>T<time>_<burst>_<IW>_<pol>_*.zip), searched recursively
   orbit_dir: /path/to/orbits          # precise orbit files (*POEORB*.EOF), searched recursively
   dem_file: /path/to/dem.tif          # GeoTIFF in lat/lon covering the full bursts (ESD uses the burst overlap)
-  dem_vertical_datum: egm2008         # REQUIRED: egm2008 (Copernicus DEM), egm96 (SRTM) or ellipsoid
-                                      # geoid heights get SNAP's EGM96 correction, ellipsoidal heights none
+  dem_vertical_datum: egm2008         # REQUIRED: egm2008 (Copernicus DEM tiles), egm96 (SRTM) or ellipsoid
+                                      # SNAP always adds its EGM96 geoid; 'ellipsoid' copies are converted first.
+                                      # Check it: a wrong datum moves every point by ~66 m (45 m / tan 34°).
+                                      # cop_dem.tif and the dem_preparation DSMs are 'ellipsoid'.
+                                      # The snap step works on two small copies (snap/dem/): 1" over the
+                                      # bursts (coregistration) and full resolution over the AOI.
   work_dir: runs/example              # all results go here (snap/, stamps/, results/, logs/)
 
 aoi:
@@ -59,6 +63,11 @@ pystamps:
                                       # split between the patches that run at the same time).
                                       # A step that needs more stops with an error instead of
                                       # exhausting the machine (on WSL that crashes Linux).
+
+export:
+  atmosphere_filter: true             # remove the atmosphere from the time series like StaMPS step 8
+                                      # (pystamps does not run it); its settings are scn_wavelength
+                                      # (100 m) and scn_time_win (365 days) in stamps.parameters
 
 comparison:                           # EGMS comparison, same method as the ADUCAT validation
   egms_file: null                     # e.g. EGMS_L2A_073_2020_2024.parquet; null = skip

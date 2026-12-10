@@ -10,3 +10,6 @@ third_party/
 
 # Personal Claude Code settings
 .claude/settings.local.json
+
+# Logs of runs started from the repository folder (the pipeline writes its own to runs/)
+*.log

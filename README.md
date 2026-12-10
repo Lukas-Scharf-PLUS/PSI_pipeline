@@ -54,8 +54,9 @@ Notes:
   (instead of `/bin/csh`, which would need `sudo apt install tcsh`).
 - Environment variables: only for the optional download step, `CDSE_USERNAME`
   and `CDSE_PASSWORD` (Copernicus Data Space account).
-- Internet: SNAP downloads its EGM96 geoid grid (`ww15mgh_b.zip`, 2.6 MB) from
-  `step.esa.int` on the first run into `<work_dir>/snap/snap_userdir/auxdata/dem/egm96/`.
+- Internet: the EGM96 geoid grid of SNAP (`ww15mgh_b.zip`, 2.6 MB) is downloaded from
+  `step.esa.int` on the first run into `<work_dir>/snap/snap_userdir/auxdata/dem/egm96/`
+  (by the pipeline for an ellipsoidal DEM, otherwise by SNAP).
   On a machine without internet, copy the file there before the SNAP step.
 
 ## How to run
@@ -64,6 +65,7 @@ Notes:
 conda activate snap-stamps
 python -m snap_stamps run config/smoke_asc073.yaml                 # all steps
 python -m snap_stamps run config/vienna_asc073_2020_2024.yaml --steps prep stamps export compare
+python -m snap_stamps run config/vienna_asc073_2020_2024_dsm5m.yaml   # same with the 5 m city DSM
 ```
 
 Steps (in this order; `--steps` selects some of them):
@@ -109,8 +111,14 @@ After a rerun of the pipeline, rebuild the dataset with `--overwrite`.
 
 One YAML file per run. `config/example.yaml` documents every option. Main sections:
 
-- `paths`: burst zips, orbits, DEM (`dem_vertical_datum` is required:
-  `egm2008`/`egm96` → SNAP applies its EGM96 geoid, `ellipsoid` → none), work folder.
+- `paths`: burst zips, orbits, DEM (`dem_vertical_datum` is required: `egm2008`,
+  `egm96` or `ellipsoid`), work folder. SNAP always adds its EGM96 geoid to an
+  external DEM, so for `ellipsoid` the pipeline first converts its DEM copies to
+  EGM96 heights (see "How it works").
+  **Check the datum of the DEM file:** a wrong datum makes every height ~45 m wrong
+  and moves every point ~66 m along the line of sight (45 m / tan 34°). `cop_dem.tif`
+  and the DSMs of `dem_preparation` hold ellipsoid heights. The snap step reads two
+  small copies of the DEM (`snap/dem/`), so a large city DSM is fine.
 - `aoi`: `bbox` [south, north, west, east] or a vector `file`, plus `buffer_m`.
 - `stack`: swath, consecutive burst IDs (≥ 2 for ESD), polarization, period,
   optional reference date (default: date nearest the middle of the period), excluded dates.
@@ -121,12 +129,18 @@ One YAML file per run. `config/example.yaml` documents every option. Main sectio
   `python` kernels, kernel threads (`cpu_workers`), patches at the same time in step 3
   (`parallel_patches`) and a memory limit (`memory_limit_gb`, default 75 % of the RAM;
   a step that needs more stops with an error).
+- `export`: `atmosphere_filter` (default on) removes the atmosphere from the time series
+  like StaMPS' step 8; its settings are `scn_wavelength` (100 m) and `scn_time_win`
+  (365 days) in `stamps.parameters`. Switching it off and running `--steps export`
+  (a few seconds) gives the unfiltered series.
 - `comparison`: EGMS file and column, grid size, alignment settings.
 - `storage`: minimum free disk space before a new SNAP date starts.
 
 Configs in `config/`:
 - `smoke_asc073.yaml`: 5 dates (January 2020), only to check that every step runs.
 - `vienna_asc073_2020_2024.yaml`: 208 dates of track 73 (2020–2024), central Vienna, compared with EGMS L2A 073 2020–2024.
+- `vienna_asc073_2020_2024_dsm5m.yaml`: the same with the 5 m BEV + Copernicus DSM of `dem_preparation`
+  instead of the 30 m Copernicus DEM (own run folder `runs/vienna_asc073_2020_2024_dsm5m`).
 
 ### Tests
 
@@ -144,6 +158,7 @@ Vienna bursts if the data folder exists (skipped otherwise).
 SNAP-StaMPS/
 ├── CLAUDE.md                     working rules for Claude Code
 ├── README.md                     this file
+├── UPSTREAM_ISSUES.md            issue drafts for phidown, sarpyx, pystamps, SNAP and StaMPS
 ├── environment.yml               conda environment 'snap-stamps'
 ├── config/                       run configurations (example + Vienna runs)
 ├── scripts/
@@ -157,10 +172,13 @@ SNAP-StaMPS/
 │   ├── safe_assembly.py          bursts of one date -> one SAFE (phidown + burstId workaround)
 │   ├── snap_orbits.py            links local orbit files into SNAP's auxdata layout
 │   ├── snap_processing.py        step 'snap' (sarpyx / SNAP gpt, split+orbit graph)
+│   ├── dem_crop.py               the two DEM copies for SNAP (cropped, averaged, EGM96 heights)
 │   ├── stamps_parameters.py      StaMPS default parameters -> parms.mat (replaces MATLAB)
 │   ├── stamps_prep.py            step 'prep' (mt_prep_snap via sarpyx)
 │   ├── pystamps_step.py          step 'stamps' (parms.mat, pystamps steps 1-8)
 │   ├── ps_export.py              step 'export' (GeoParquet points)
+│   ├── ps_geolocation.py         height and position of each PS from StaMPS' DEM error
+│   ├── atmosphere_filter.py      StaMPS step 8 (atmosphere filter), which pystamps lacks
 │   ├── egms_comparison.py        step 'compare' (EGMS)
 │   ├── storage.py                disk space guard and storage log
 │   ├── shell.py                  runs external programs with logging
@@ -180,6 +198,7 @@ runs/<name>/
 ├── snap/
 │   ├── snap_userdir/      SNAP's user folder for this run (linked orbit files, EGM96 grid)
 │   ├── reference/         reference date after split + orbit (kept)
+│   ├── dem/               DEM copies for SNAP (~0.04 GB each for the 5 m DSM)
 │   └── dates/<date>/      per-date work folder and snap.log (products deleted after export)
 ├── stamps/                StaMPS dataset: rslc/ diff0/ geo/ dem/ (SNAP export), PATCH_*/, *.mat
 ├── pystamps_home/         HOME of the pystamps process (its cache, see known issue 10)
@@ -201,9 +220,22 @@ CDSE burst zips ─► phidown merge ─► SNAP (via sarpyx) ─► StaMPS expo
    `merge_burst_safes` builds that SAFE for each date.
 2. **SNAP (sarpyx).** Single-reference stack, as StaMPS PS needs: every
    secondary date is coregistered to the reference date with back-geocoding
-   (orbits + DEM) and ESD, the interferogram is formed with flat-earth and
-   topographic phase removed, both products are debursted and cut to the AOI,
-   and SNAP's `StampsExport` writes them in StaMPS' format. Dates run in parallel.
+   (orbits + DEM) and ESD, the interferogram is formed with the flat-earth phase
+   removed, both products are debursted and cut to the AOI, then
+   TopoPhaseRemoval subtracts the topographic phase and adds the DEM height and
+   the per-pixel lat/lon, and SNAP's `StampsExport` writes them in StaMPS'
+   format. Dates run in parallel.
+   SNAP reads two copies of the DEM (`dem_crop.py`): for Back-Geocoding the
+   footprint of the reference product (the bursts of the swath plus 0.05°),
+   averaged to at most 1″ (~30 m); for TopoPhaseRemoval only the buffered AOI
+   (plus 0.05°) at full resolution. Back-Geocoding projects every DEM point, so
+   the full 5 m DSM over the whole swath made SNAP run out of memory, while 1″
+   is plenty to coregister; the topographic phase, the heights and the lat/lon
+   come from the full-resolution copy. SNAP always adds its EGM96 geoid to an
+   external DEM (known issue 8), so for an ellipsoidal DEM both copies are
+   converted to EGM96 heights first (ellipsoid height − EGM96 undulation, from
+   SNAP's own `ww15mgh_b.zip` grid); SNAP's addition then gives back exactly the
+   ellipsoid heights.
 3. **PS candidates (`mt_prep_snap`).** Pixels with low amplitude dispersion
    (std/mean of the calibrated amplitude over time < 0.4) become candidates;
    their phase, lon/lat and DEM height are extracted.
@@ -213,15 +245,28 @@ CDSE burst zips ─► phidown merge ─► SNAP (via sarpyx) ─► StaMPS expo
    The StaMPS parameters are StaMPS' own defaults plus the overrides in
    `stamps.parameters`, written to `parms.mat` by `stamps_parameters.py` at the
    start of the `stamps` step (StaMPS would call MATLAB for that).
-5. **Export.** StaMPS' "v-do" product: unwrapped phase minus DEM-error phase,
-   minus a plane per interferogram, referenced to the mean of all PS, in mm
-   (positive = towards the satellite, as in EGMS).
+5. **Export.** StaMPS' "v-dso" product: unwrapped phase minus DEM-error phase,
+   minus the atmosphere of StaMPS' step 8 (`atmosphere_filter.py`; pystamps does
+   not run it, known issue 5), minus a plane per interferogram, referenced to the
+   mean of all PS, in mm (positive = towards the satellite, as in EGMS).
+   Every PS also gets its **height** and **position**: SNAP places a pixel at the
+   DEM height; StaMPS estimates how far the scatterer is above or below the DEM
+   (look-angle error `K_ps_uw`), and `ps_geolocation.py` converts it to metres
+   (`dem_error_m`) and moves the point along the line of sight by
+   `dem_error_m / tan(incidence)`. Columns: `lon`, `lat`, `height_m` (estimated
+   scatterer), `lon_dem`, `lat_dem`, `height_dem_m` (pixel centre on the DEM),
+   `dem_error_m`, `coherence`, `velocity_mm_yr`, `velocity_fit_mm_yr`,
+   `atmosphere_rms_mm` (RMS of the removed atmosphere) and one column per date.
+   Not included (see `InSAR_pipeline_new` for those): sub-pixel position, timing,
+   tropospheric and tidal corrections of the position.
 6. **EGMS comparison.** Same method as the ADUCAT validation: 40 m cells in
    EPSG:31256, alignment on commonly stable cells, RMSE/NMAD/correlation.
 
 ## Known issues of the ESA tools
 
 Found while building this pipeline; each is worked around here and should be reported upstream.
+Ready-to-paste issue texts, and the repository each one belongs to, are in
+[UPSTREAM_ISSUES.md](UPSTREAM_ISSUES.md).
 
 1. **phidown 0.1.33 – old bursts cannot be merged.** `merge_burst_safes` needs the
    `<burstId>` element in each burst's annotation. Products processed with the
@@ -229,25 +274,31 @@ Found while building this pipeline; each is worked around here and should be rep
    have it, and phidown stops with "Missing burstId in burst metadata".
    *Workaround:* `safe_assembly.py` extracts the zips to a temporary folder and
    adds the burst ID from the CDSE file name.
+   Reported: [phidown #43](https://github.com/ESA-PhiLab/phidown/issues/43).
 2. **sarpyx 1.0.1 – SNAP2StaMPS recipe keeps the topographic phase.**
    `pipelines/double_product/snap2stamps.py` forms the interferogram without
    `subtract_topographic_phase` and has no TopoPhaseRemoval step, so the
    exported "differential" interferograms would still contain the topography.
-   *Workaround:* the steps are written out in `snap_processing.py` with
-   `subtract_topographic_phase=True`.
+   *Workaround:* the steps are written out in `snap_processing.py`, with SNAP's
+   TopoPhaseRemoval after deburst and subset (the order of the original
+   SNAP2StaMPS scripts, so it only needs the DEM of the AOI).
+   Reported: [sarpyx #46](https://github.com/ESA-PhiLab/sarpyx/issues/46).
 3. **sarpyx 1.0.1 – lat/lon bands for StaMPS (to be verified).** The recipe adds
    `orthorectifiedLat/Lon` with a BandMaths step from the product's `latitude`/`longitude`
    tie-point grids, i.e. interpolated from the coarse annotation geolocation grid
-   instead of computed per pixel with the DEM. *Approach here:* the interferogram
-   operator's own orthorectified lat/lon (`outputLatLon`) are used; the smoke
-   test will show how large the difference is.
+   instead of computed per pixel with the DEM. *Approach here:* TopoPhaseRemoval's
+   own per-pixel lat/lon bands (`outputLatLonBands`, computed with the DEM) are used.
+   Asked: [sarpyx #47](https://github.com/ESA-PhiLab/sarpyx/issues/47).
 4. **pystamps 0.1.2 – defaults differ from StaMPS** when `parms.mat` is missing
    (e.g. PERCENT instead of DENSITY selection, `weed_neighbours` 'y' instead of 'n').
    *Workaround:* `parms.mat` with StaMPS' defaults is always written.
 5. **pystamps 0.1.2 – step 8 is not StaMPS' step 8.** StaMPS' step 8 estimates
-   spatially correlated noise (`scn2.mat`); pystamps' step 8 computes the mean
-   velocity (`mean_v.mat`) and an unwrapping noise model. The export therefore
-   contains no atmospheric (SCN) correction.
+   spatially correlated noise (`scn2.mat`: mostly the atmosphere of each date);
+   pystamps' step 8 computes the mean velocity (`mean_v.mat`) and an unwrapping
+   noise model. *Workaround:* `atmosphere_filter.py` ports `ps_scn_filt.m` to
+   Python (same parameters; Gaussian in space computed on a grid; `scn_deramp_ifg`
+   and kriging not supported) and the export applies it (`export.atmosphere_filter`).
+   pystamps' `velocity_mm_yr` is computed without it; `velocity_fit_mm_yr` with it.
 6. **StaMPS `mt_prep_snap` calls MATLAB** once (default parameters); without
    MATLAB this prints "matlab: Command not found" and continues. Harmless here,
    because `parms.mat` is written in Python.
@@ -258,14 +309,18 @@ Found while building this pipeline; each is worked around here and should be rep
    such argument (it was written for SNAP 13). *Workaround:* `snap_processing.py`
    runs Read → TOPSAR-Split (single-swath mode) → Apply-Orbit-File → Write as one
    small graph through sarpyx's public `run_graph`. This also saves writing the
-   split product to disk.
-8. **sarpyx 1.0.1 – no `externalDEMApplyEGM` for Back-Geocoding.** `topsar_coregistration`
-   leaves SNAP's default (apply EGM96), so an external DEM is always read as
-   heights above the geoid. Correct for the Copernicus DEM (EGM2008; SNAP only
-   knows EGM96, a difference of a few decimetres around Vienna). With an
-   ellipsoidal DEM the coregistration heights would be ~45 m too high, which
-   moves the coregistration by far less than a pixel; the interferogram step
-   sets the option correctly. The pipeline logs a warning in that case.
+   split product to disk. Reported: [sarpyx #48](https://github.com/ESA-PhiLab/sarpyx/issues/48).
+8. **SNAP 14 – Back-Geocoding and TopoPhaseRemoval always add the EGM96 geoid to
+   an external DEM.** Unlike Interferogram and Terrain-Correction, these two
+   operators have no `externalDEMApplyEGM` parameter (`gpt <operator> -h`), and the
+   DEM reader adds EGM96 by default (measured in the smoke test: exported height −
+   DSM = +44.85 m, the EGM96 undulation at Vienna). Correct for geoid DEMs (EGM2008
+   Copernicus tiles: SNAP only knows EGM96, a few decimetres apart around Vienna),
+   ~45 m wrong for ellipsoidal DEMs (`cop_dem.tif`, the dem_preparation DSMs).
+   *Workaround:* for `dem_vertical_datum: ellipsoid`, `dem_crop.py` converts both
+   DEM copies to EGM96 heights with SNAP's own grid (`ww15mgh_b.zip`, downloaded
+   into the run's `snap_userdir` if missing), so SNAP's addition gives back the
+   ellipsoid heights (smoke test after the fix: −0.07 m). The input DEM is not changed.
 9. **StaMPS C++ tools – byte swap broken with modern GCC.** In `calamp.c`,
    `selpsc_patch.c` and `selsbc_patch.c` the byte-swap helpers are declared `int`
    but return nothing. GCC 15 at `-O3` then drops the swap, so SNAP's big-endian
@@ -321,6 +376,14 @@ Run folder after all steps: 0.9 GB.
 
 208 dates (2020-01-06 … 2024-12-28, reference 2022-06-30), AOI subset 1073 × 517 pixels.
 
+**This run used a wrong DEM datum** (`egm2008` for `cop_dem.tif`, which already holds
+ellipsoid heights; fixed in the config on 2026-12-10). SNAP added the geoid a second
+time, so `height_dem_m` is 44.7 m too high (median, against the DEM) and every point is
+66 m too far east-north-east: against EGMS the best match is a shift of 65 m west and
+10 m south, exactly 44.7 m / tan(34°) along the look direction (79.8°). The velocities
+hardly change (a uniform height error cancels in the referencing), but the cell-wise
+EGMS comparison below used shifted points. The positions need a new `snap` run.
+
 | Step | Runtime | Result |
 | --- | --- | --- |
 | `snap` | 5 h 50 min (about 2.6 min per pair, 2 pairs in parallel) | 207 interferograms, no failed date |
@@ -355,8 +418,15 @@ offset between the two reference points):
 
 Inside the AOI we have 61 987 PS, EGMS has 91 116. In cells where EGMS shows more than
 about 2 mm/yr of subsidence, our velocities are smaller (points above the 1:1 line in
-`results/egms_comparison.png`). TODO: find out whether this comes from the spatial
-filtering of pystamps step 8 or from the different processing.
+`results/egms_comparison.png`). TODO: check this again after a run with the correct
+datum: the 66 m shift moves points into neighbouring cells, which blurs small
+subsidence areas.
+
+The new export (height, position, atmosphere filter) on this run's pystamps results:
+heights above the DEM ±19 m (1st–99th percentile, IQR ±5 m); the atmosphere filter
+removes a median of 1.6 mm RMS per point and lowers the scatter of the time series
+around a straight line from 3.0 to 2.4 mm; the velocities change by 0.06 mm/yr
+(median). Export with the filter: 8 s, 2.5 GB RAM.
 
 Time per SNAP pair (2 pairs in parallel): SAFE assembly 4 s, split + orbit 5 s,
 Back-Geocoding + ESD 82 s, interferogram 43 s, deburst + subset 16 s, StampsExport 7 s.

@@ -8,10 +8,11 @@ secondary date:
     1. assemble a multi-burst SAFE from the CDSE burst zips      (phidown, safe_assembly.py)
     2. TOPSAR-Split + Apply-Orbit-File                            (one SNAP graph, sarpyx run_graph)
     3. Back-Geocoding + Enhanced Spectral Diversity (ESD)         coregistration on the reference
-    4. Interferogram: flat-earth AND topographic phase removed,   + elevation and lat/lon bands
+    4. Interferogram with the flat-earth phase removed
     5. TOPSAR-Deburst of the interferogram and of the coregistered SLCs
     6. Subset of both to the (buffered) AOI
-    7. StampsExport into a per-date folder, then moved into the common StaMPS folder
+    7. TopoPhaseRemoval on the AOI interferogram                  + elevation and lat/lon bands
+    8. StampsExport into a per-date folder, then moved into the common StaMPS folder
 
 The reference date only gets steps 1-2. Secondary dates run in parallel, each
 in its own process with its own log (``snap/dates/<date>/snap.log``).
@@ -20,11 +21,16 @@ Deviations from sarpyx's recipe (sarpyx 1.0.1), on purpose:
 - Topographic phase: the recipe computes the interferogram without
   ``subtract_topographic_phase`` and has no TopoPhaseRemoval step, so the
   exported phase would still contain the topography. StaMPS expects
-  differential interferograms (as SNAP2StaMPS produces them), so it is removed here.
+  differential interferograms (as SNAP2StaMPS produces them), so it is removed
+  here, as in SNAP2StaMPS by TopoPhaseRemoval after the deburst, and only on the
+  AOI subset (cheap even with a 5 m DSM).
 - Lat/lon: the StaMPS export needs the orthorectified (DEM-based) lat/lon of
-  every pixel. They come from the Interferogram operator (``outputLatLon``); the
+  every pixel. They come from TopoPhaseRemoval (``outputLatLonBands``); the
   recipe's extra BandMaths step would take the ellipsoid geocoding instead,
   which is off by tens of metres for elevated points, so it is not used.
+- DEM: Back-Geocoding reads a copy of the DEM cropped to the reference footprint
+  and averaged to at most 30 m, TopoPhaseRemoval a full-resolution copy of the
+  AOI (``snap/dem/``, see dem_crop.py), so a large city DSM stays fast.
 
 Finished dates are marked with a ``done`` file, so an interrupted run continues
 where it stopped.
@@ -37,12 +43,14 @@ import os
 import shutil
 import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 from .aoi import buffered_aoi_wkt
 from .bursts import build_stack, write_stack_table
+from .aoi import buffered_bbox
+from .dem_crop import CROPPED_DEM_FOLDER, coregistration_dem, ensure_egm96_grid, topography_dem
 from .safe_assembly import assemble_safe, remove_safe
 from .snap_orbits import link_orbit_files
 from .storage import check_free_space, log_storage
@@ -80,9 +88,9 @@ class SnapSettings:
     swath: str
     polarization: str
     esd: bool
-    dem_file: str
+    dem_file: str             # Back-Geocoding (coarse copy, whole swath)
+    topography_dem_file: str  # TopoPhaseRemoval (full resolution, AOI only)
     dem_no_data_value: float
-    dem_apply_egm: bool
     aoi_wkt: str
     keep_intermediate: bool
 
@@ -196,22 +204,30 @@ def coregister(reference_product, secondary_product, outdir, pair_name, settings
     return _require(result, gpt, "Back-Geocoding/ESD")
 
 
-def interferogram_for_stamps(coreg_product, outdir, pair_name, settings):
-    """Interferogram with flat-earth and topographic phase removed, plus elevation and lat/lon bands."""
+def flat_earth_interferogram(coreg_product, outdir, pair_name, settings):
+    """Interferogram with the flat-earth phase removed (the topography follows on the AOI)."""
     gpt = _gpt(coreg_product, outdir, settings)
     result = gpt.interferogram(
         subtract_flat_earth_phase=True,
-        subtract_topographic_phase=True,
+        subtract_topographic_phase=False,
         include_coherence=False,            # StaMPS does not use SNAP's coherence
-        dem_name="External DEM",
-        external_dem_file=settings.dem_file,
-        external_dem_no_data_value=settings.dem_no_data_value,
-        external_dem_apply_egm=settings.dem_apply_egm,
-        output_elevation=True,
-        output_lat_lon=True,
         output_name=f"{pair_name}_ifg",
     )
     return _require(result, gpt, "Interferogram")
+
+
+def remove_topographic_phase(ifg_product, outdir, name, settings):
+    """TopoPhaseRemoval with the full-resolution DEM, plus elevation and lat/lon bands for StaMPS."""
+    gpt = _gpt(ifg_product, outdir, settings)
+    result = gpt.topo_phase_removal(
+        dem_name="External DEM",
+        external_dem_file=settings.topography_dem_file,
+        external_dem_no_data_value=settings.dem_no_data_value,
+        output_elevation_band=True,
+        output_lat_lon_bands=True,
+        output_name=name,
+    )
+    return _require(result, gpt, "TopoPhaseRemoval")
 
 
 def deburst(product, outdir, name, settings):
@@ -296,11 +312,12 @@ def process_secondary_date(date, burst_zips, reference_product, reference_date, 
         secondary = split_and_apply_orbit(safe, work, date, settings)
         remove_safe(safe)
         coreg = coregister(reference_product, secondary, work, pair, settings)
-        ifg = interferogram_for_stamps(coreg, work, pair, settings)
+        ifg = flat_earth_interferogram(coreg, work, pair, settings)
         ifg_debursted = deburst(ifg, work, f"{pair}_ifg_deb", settings)
         coreg_debursted = deburst(coreg, work, f"{pair}_coreg_deb", settings)
-        ifg_aoi = subset_to_aoi(ifg_debursted, work, f"{pair}_ifg_aoi", settings)
+        ifg_subset = subset_to_aoi(ifg_debursted, work, f"{pair}_ifg_subset", settings)
         coreg_aoi = subset_to_aoi(coreg_debursted, work, f"{pair}_coreg_aoi", settings)
+        ifg_aoi = remove_topographic_phase(ifg_subset, work, f"{pair}_ifg_aoi", settings)
         check_stamps_bands(ifg_aoi)
         shutil.rmtree(export_dir, ignore_errors=True)  # a half-written export of an earlier attempt
         export_for_stamps(coreg_aoi, ifg_aoi, export_dir, settings)
@@ -349,12 +366,10 @@ def _dem_no_data_value(dem_file):
 def build_settings(config):
     """Collect the worker settings from the pipeline config."""
     snap_userdir = config.snap_dir / "snap_userdir"
-    if config.paths.dem_vertical_datum == "ellipsoid":
-        # sarpyx's topsar_coregistration has no externalDEMApplyEGM option, so SNAP's
-        # Back-Geocoding always adds the EGM96 geoid (~45 m around Vienna). The effect on
-        # the coregistration is far below a pixel; the interferogram step handles it correctly.
-        logger.warning("Back-Geocoding treats the ellipsoidal DEM as geoid heights "
-                       "(sarpyx limitation); the coregistration error from this is negligible")
+    if config.paths.dem_vertical_datum == "egm2008":
+        # SNAP always adds its EGM96 geoid (dem_crop.py); EGM2008 and EGM96 differ by a
+        # few decimetres around Vienna, which StaMPS absorbs in its DEM error estimate.
+        logger.info("SNAP treats the EGM2008 heights of the DEM as EGM96 heights (difference: decimetres)")
     return SnapSettings(
         gpt=str(config.snap.gpt),
         memory=config.snap.memory,
@@ -366,11 +381,10 @@ def build_settings(config):
         swath=config.stack.swath,
         polarization=config.stack.polarization,
         esd=config.snap.esd,
+        # Both are replaced by the cropped copies once the reference product exists (run_snap).
         dem_file=str(config.paths.dem_file),
+        topography_dem_file=str(config.paths.dem_file),
         dem_no_data_value=_dem_no_data_value(config.paths.dem_file),
-        # SNAP knows only EGM96; for EGM2008 heights (Copernicus DEM) this leaves an error of a
-        # few decimetres around Vienna, which StaMPS absorbs in its DEM error estimate.
-        dem_apply_egm=config.paths.dem_vertical_datum != "ellipsoid",
         aoi_wkt=buffered_aoi_wkt(config.aoi),
         keep_intermediate=config.snap.keep_intermediate,
     )
@@ -397,6 +411,19 @@ def run_snap(config):
     check_free_space(config.paths.work_dir, config.storage.min_free_gb, "preparing the reference date")
     reference_product = prepare_reference(stack.zips_by_date[stack.reference_date], stack.reference_date,
                                           config.snap_dir / REFERENCE_FOLDER, settings)
+    # The reference needs no DEM (split + orbit only). The pairs get two copies of the
+    # DEM (see dem_crop.py): a coarse one of the swath and a full-resolution one of the AOI.
+    # SNAP adds the EGM96 geoid to both copies, so ellipsoid heights become geoid heights first.
+    south, north, west, east = buffered_bbox(config.aoi)
+    dem_dir = config.snap_dir / CROPPED_DEM_FOLDER
+    geoid_grid = (ensure_egm96_grid(settings.snap_userdir)
+                  if config.paths.dem_vertical_datum == "ellipsoid" else None)
+    settings = replace(
+        settings,
+        dem_file=str(coregistration_dem(config.paths.dem_file, reference_product, dem_dir, geoid_grid)),
+        topography_dem_file=str(topography_dem(config.paths.dem_file, (west, south, east, north), dem_dir,
+                                               geoid_grid)),
+    )
 
     dates_dir = config.snap_dir / DATES_FOLDER
     todo = [date for date in stack.secondary_dates if not (dates_dir / date / DONE_MARKER).exists()]

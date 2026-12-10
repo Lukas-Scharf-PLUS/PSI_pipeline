@@ -15,8 +15,8 @@ import yaml
 
 from .stamps_parameters import STAMPS_PS_DEFAULTS
 
-# SNAP applies the EGM96 geoid to an external DEM if asked ('externalDEMApplyEGM').
-# egm2008 (Copernicus DEM) and egm96 (SRTM) DEMs need it, ellipsoidal DEMs must not get it.
+# SNAP always adds its EGM96 geoid to an external DEM: right for egm96 (SRTM) and, within
+# decimetres, egm2008 (Copernicus DEM tiles); ellipsoidal DEMs are converted first (dem_crop.py).
 VALID_VERTICAL_DATUMS = ("egm2008", "egm96", "ellipsoid")
 VALID_SWATHS = ("IW1", "IW2", "IW3")
 VALID_POLARIZATIONS = ("VV", "VH", "HH", "HV")
@@ -120,6 +120,15 @@ class PystampsConfig:
 
 
 @dataclass
+class ExportConfig:
+    """Options of the export step (``ps_export.py``)."""
+
+    # Remove the atmosphere (spatially correlated noise) from the time series, like
+    # StaMPS step 8; its parameters are scn_wavelength and scn_time_win in stamps.parameters.
+    atmosphere_filter: bool = True
+
+
+@dataclass
 class ComparisonConfig:
     """Comparison with EGMS (method of the ADUCAT validation, see ``egms_comparison.py``)."""
 
@@ -148,6 +157,7 @@ class PipelineConfig:
     snap: SnapConfig = field(default_factory=SnapConfig)
     stamps: StampsConfig = field(default_factory=StampsConfig)
     pystamps: PystampsConfig = field(default_factory=PystampsConfig)
+    export: ExportConfig = field(default_factory=ExportConfig)
     comparison: ComparisonConfig = field(default_factory=ComparisonConfig)
     storage: StorageConfig = field(default_factory=StorageConfig)
 
@@ -259,6 +269,20 @@ def _validate(config):
         raise ConfigError(f"Unknown StaMPS parameter(s) in stamps.parameters: {', '.join(unknown)}")
     if config.snap.parallel_pairs < 1:
         raise ConfigError("snap.parallel_pairs must be at least 1")
+    if config.export.atmosphere_filter:
+        _check_atmosphere_filter_parameters(config.stamps.parameters)
+
+
+def _check_atmosphere_filter_parameters(parameters):
+    """Refuse StaMPS step-8 options that the export's atmosphere filter does not implement."""
+    if parameters.get("scn_deramp_ifg"):
+        raise ConfigError("stamps.parameters.scn_deramp_ifg is not supported by export.atmosphere_filter "
+                          "(the export removes a plane from every interferogram anyway)")
+    if str(parameters.get("scn_kriging_flag", "n")).lower() == "y":
+        raise ConfigError("stamps.parameters.scn_kriging_flag 'y' is not supported by export.atmosphere_filter")
+    for name in ("scn_wavelength", "scn_time_win"):
+        if name in parameters and not float(parameters[name]) > 0:
+            raise ConfigError(f"stamps.parameters.{name} must be positive")
 
 
 def load_config(path):
@@ -311,6 +335,7 @@ def load_config(path):
         snap=snap,
         stamps=_build_section(StampsConfig, raw.get("stamps"), "stamps"),
         pystamps=_build_section(PystampsConfig, raw.get("pystamps"), "pystamps"),
+        export=_build_section(ExportConfig, raw.get("export"), "export"),
         comparison=comparison,
         storage=_build_section(StorageConfig, raw.get("storage"), "storage"),
     )

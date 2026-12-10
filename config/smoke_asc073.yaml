@@ -5,9 +5,12 @@
 paths:
   burst_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/bursts
   orbit_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/orbits
-  # Copernicus DEM GLO-30 (heights above the EGM2008 geoid), as in the isce2-dolphin-mintpy test
+  # Copernicus DEM GLO-30, already converted to heights above the WGS84 ellipsoid
+  # (checked 2026-12-10: the Danube at Reichsbruecke is 204.6 m in this file, ~157 m
+  # above sea level). Runs before 2026-12-10 used egm2008 here by mistake: SNAP added
+  # the geoid a second time (+44.7 m), which moved every point ~66 m away from the satellite.
   dem_file: /home/lukas/projects/ADUCAT/data/dem/cop_dem.tif
-  dem_vertical_datum: egm2008
+  dem_vertical_datum: ellipsoid
   work_dir: runs/smoke_asc073
 
 aoi:
