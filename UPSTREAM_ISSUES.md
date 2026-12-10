@@ -31,9 +31,10 @@ the first version of our workaround, so each has an optional follow-up comment b
 | M1 | [senbox-org/microwave-toolbox → Issues](https://github.com/senbox-org/microwave-toolbox/issues/new) (SNAP) | bug | StampsExport `.par`: rounded spacings, near = centre = far range | medium | K11 | – |
 | M2 | [senbox-org/microwave-toolbox → Issues](https://github.com/senbox-org/microwave-toolbox/issues/new) (SNAP) | bug | Back-Geocoding and TopoPhaseRemoval always add EGM96 to an external DEM | high | K8 | – |
 | T1 | [dbekaert/StaMPS → Issues](https://github.com/dbekaert/StaMPS/issues/new) **+ pull request** | bug | byte swap removed by modern GCC (`int` functions without `return`) | high | K9 | – |
+| C1 | [CDSE forum](https://forum.dataspace.copernicus.eu) (or the CDSE help desk) | bug | burst catalogue `Name` always starts with `S1A` | medium | – | – |
 
-Not worth posting (reasons at the end): K6 (`mt_prep_snap` calls MATLAB) and the
-Python 3.14 "forkserver" note. One open question for CDSE is listed there too.
+Not worth posting (reasons at the end): K6 (`mt_prep_snap` calls MATLAB), the
+Python 3.14 "forkserver" note and the withdrawn S4. C1 goes to CDSE, not GitHub.
 
 ### Issues or Discussions?
 
@@ -662,12 +663,62 @@ Do this in a separate clone, not in `third_party/StaMPS`: that checkout is manag
   (`gpt Back-Geocoding -h`), so sarpyx cannot pass one. The problem is SNAP's and is
   covered by M2. Once SNAP has the parameter, sarpyx can add it.
 
-## To check before reporting anywhere
+## CDSE — https://forum.dataspace.copernicus.eu (or the CDSE help desk)
 
-- **CDSE burst zip names with the wrong platform.** Some 2020 zips are named `S1A_...`
-  but contain S1B data (see `snap_stamps/bursts.py`), e.g.
-  `S1A_SLC_20200106T164220_154935_IW1_VV_152540.zip` → `S1B_SLC_..._152540.SAFE` inside.
-  phidown's downloader takes the file name from the CDSE server (`Content-Disposition`),
-  so if these zips came from the CDSE burst service, this is a CDSE problem (report via the
-  CDSE help desk or the CDSE forum, not GitHub). First find out how the zips in
-  `InSAR_pipeline_new/data/bursts` were downloaded.
+Not GitHub: the catalogue and the burst service are run by CDSE.
+
+How it was found: `snap_stamps/bursts.py` reads date, burst ID, swath and polarization
+from the zip names, and the platform from the SAFE inside. The SAFE folder in
+`S1A_SLC_20200106T164220_154935_IW1_VV_152540.zip` is `S1B_SLC_…_152540.SAFE` (annotation
+`missionId` S1B, manifest `safe:number` B). Checked on 2026-12-10: the zips were
+downloaded by InSAR_pipeline_new (`psi_pipeline/burst_download.py`), which names a zip
+after the catalogue `Name` and checks the content against `PlatformSerialIdentifier`, so
+the data are right and only the catalogue name is wrong. All 1,922 local zips are named
+`S1A_…`, of them 356 S1B, 296 S1C and 106 S1D. phidown sends the same request
+(`Bursts(<Id>)/$value`) but names the zip after the burst service's `Content-Disposition`
+header. The example burst downloaded again with phidown (2026-12-10) is named
+`S1B_SLC_…_152540.zip`, i.e. correctly, and all its files have the same size and CRC-32 as
+in the InSAR_pipeline_new zip (the zips differ only in the zip timestamps). So both
+downloaders get the same data, and only the catalogue `Name` is wrong.
+
+### C1 · Title: `Burst catalogue: "Name" always starts with "S1A", also for S1B, S1C and S1D bursts`
+
+````markdown
+**What happens**
+
+In the OData `Bursts` collection, the `Name` of every burst starts with `S1A-SLC-…`,
+whatever satellite acquired it. `PlatformSerialIdentifier` and `ParentProductName` are
+correct, and so are the file name the burst service sends with the download
+(`Content-Disposition`) and the SAFE folder inside the zip.
+
+Example (Id `38b1fdf9-a586-48dd-a5a6-cff0456d9b49`):
+
+| Field | Value |
+| --- | --- |
+| `Name` | `S1A-SLC-20200106T164220-154935-IW1-VV-152540` |
+| `PlatformSerialIdentifier` | `B` |
+| `ParentProductName` | `S1B_IW_SLC__1SDV_20200106T164212_20200106T164239_019699_0253DC_1D49.SAFE` |
+| File name of the download (`Content-Disposition`) | `S1B_SLC_20200106T164220_154935_IW1_VV_152540.zip` |
+| SAFE folder in the zip | `S1B_SLC_20200106T164220_154935_IW1_VV_152540.SAFE` (annotation `missionId` S1B) |
+
+For burst 154935 IW1 VV (relative orbit 73), all 575 bursts from 2014 to 2026 have a
+`Name` starting with `S1A`: 157 of them are S1B, 51 S1C and 19 S1D. We see the same for
+other burst IDs.
+
+To reproduce:
+
+```
+https://catalogue.dataspace.copernicus.eu/odata/v1/Bursts?$filter=BurstId eq 154935 and SwathIdentifier eq 'IW1' and PolarisationChannels eq 'VV' and PlatformSerialIdentifier eq 'B'&$top=5
+```
+
+**Why it matters**
+
+Tools name the downloaded files after `Name`, so S1B, S1C and S1D bursts look like S1A
+data. Anything that takes the satellite from the file name then goes wrong, for example
+the choice of the orbit file (S1A orbits for S1B data), or a filter by platform.
+
+**Expected**
+
+The `Name` starts with the satellite of the burst (`S1B-SLC-…`, `S1C-SLC-…`, `S1D-SLC-…`),
+as the download's file name and the SAFE folder in the zip do.
+````

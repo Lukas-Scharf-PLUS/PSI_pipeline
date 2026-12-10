@@ -4,9 +4,11 @@ CDSE "burst on demand" products are zips with one single-burst SAFE each, named
 like ``S1A_SLC_20200106T164220_154935_IW1_VV_152540.zip``:
 acquisition time, ESA burst ID, swath, polarization, a product number.
 
-Note: the platform prefix in these file names is not reliable (2020 zips named
-``S1A_...`` contain S1B data), so only date, burst ID, swath and polarization
-are taken from the name. The platform comes from the SAFE itself later.
+Note: the platform prefix in these file names is not reliable. The CDSE catalogue's
+burst ``Name`` always starts with ``S1A`` (also for S1B, S1C and S1D bursts), and
+downloaders that name the zip after it, like InSAR_pipeline_new, inherit that. So
+only date, burst ID, swath and polarization are taken from the name. The platform
+comes from the SAFE itself later.
 
 A date is used only if *all* configured bursts exist for it, because SNAP's ESD
 needs the burst overlap and every date must cover the same area.
