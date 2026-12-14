@@ -17,7 +17,7 @@ import shutil
 import sys
 
 from .config import ConfigError, load_config
-from .storage import log_storage
+from .storage import check_run_size, log_storage
 from .versions import write_versions
 
 # step name -> (module, function); imported only when the step runs, so e.g.
@@ -85,6 +85,8 @@ def main(argv=None):
     selected = [name for name in STEPS if name in arguments.steps]
     for name in selected:
         logger.info("=== Step: %s ===", name)
+        # A run folder that already holds more than storage.max_run_gb stops the run here.
+        check_run_size(config.paths.work_dir, config.storage.max_run_gb, f"step '{name}'")
         run_step(name, config)
         log_storage(config.paths.work_dir, config.log_dir, name)
     logger.info("Finished steps: %s", ", ".join(selected))

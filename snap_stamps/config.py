@@ -53,11 +53,13 @@ class AoiConfig:
 class StackConfig:
     """Which bursts and dates form the stack.
 
-    ``burst_ids`` are ESA burst IDs of one swath and must be consecutive; at least
-    two are needed, because ESD measures the azimuth shift in the burst overlap.
+    ``swaths`` are one or more neighbouring sub-swaths (e.g. [IW1] or [IW1, IW2]);
+    several swaths are merged by SNAP's TOPSAR-Merge before the AOI subset.
+    ``burst_ids`` are the ESA burst IDs used in every swath and must be consecutive;
+    at least two are needed, because ESD measures the azimuth shift in the burst overlap.
     """
 
-    swath: str
+    swaths: list
     burst_ids: list
     start_date: str
     end_date: str
@@ -101,6 +103,11 @@ class StampsConfig:
     azimuth_patches: int = 1
     range_overlap: int = 50
     azimuth_overlap: int = 50
+    # Delete the exported images (rslc/*.rslc, diff0/*.diff) once mt_prep_snap has extracted
+    # the candidates: only mt_prep_snap reads them; pystamps needs just their .par/.base files.
+    # Saves most of the space of a large AOI, but the prep step can then only be repeated
+    # after the snap step was repeated (see stamps_prep.py).
+    delete_images_after_prep: bool = False
     parameters: dict = field(default_factory=dict)
 
 
@@ -144,6 +151,10 @@ class StorageConfig:
     """Disk space guard (see ``storage.py``)."""
 
     min_free_gb: float = 30.0
+    # Upper limit for the size of the run folder (GB), checked before every step and every
+    # SNAP date. Needed where the free space that df reports is not the real limit (WSL:
+    # the virtual disk can grow only as far as the Windows disk allows). None = no limit.
+    max_run_gb: Optional[float] = None
 
 
 @dataclass
@@ -240,8 +251,7 @@ def _validate(config):
         south, north, west, east = config.aoi.bbox
         if not (south < north and west < east):
             raise ConfigError("aoi.bbox must be [south, north, west, east] with south < north, west < east")
-    if stack.swath not in VALID_SWATHS:
-        raise ConfigError(f"stack.swath must be one of {VALID_SWATHS}")
+    _check_swaths(stack)
     if stack.polarization not in VALID_POLARIZATIONS:
         raise ConfigError(f"stack.polarization must be one of {VALID_POLARIZATIONS}")
     ids = sorted(int(burst_id) for burst_id in stack.burst_ids)
@@ -271,6 +281,27 @@ def _validate(config):
         raise ConfigError("snap.parallel_pairs must be at least 1")
     if config.export.atmosphere_filter:
         _check_atmosphere_filter_parameters(config.stamps.parameters)
+    if config.storage.max_run_gb is not None and config.storage.max_run_gb <= 0:
+        raise ConfigError("storage.max_run_gb must be positive (or left out for no limit)")
+
+
+def _check_swaths(stack):
+    """Check stack.swaths: known names, no duplicates, neighbours only (TOPSAR-Merge needs that).
+
+    Sorts the list in place (IW1 before IW2).
+    """
+    swaths = stack.swaths
+    if not isinstance(swaths, list) or not swaths:
+        raise ConfigError("stack.swaths must be a list of sub-swaths, e.g. [IW1] or [IW1, IW2]")
+    unknown = [swath for swath in swaths if swath not in VALID_SWATHS]
+    if unknown:
+        raise ConfigError(f"stack.swaths: {unknown} not in {VALID_SWATHS}")
+    if len(set(swaths)) != len(swaths):
+        raise ConfigError(f"stack.swaths lists a swath twice: {swaths}")
+    positions = sorted(VALID_SWATHS.index(swath) for swath in swaths)
+    if positions != list(range(positions[0], positions[0] + len(positions))):
+        raise ConfigError(f"stack.swaths must be neighbours (TOPSAR-Merge cannot join {swaths})")
+    stack.swaths = [VALID_SWATHS[position] for position in positions]
 
 
 def _check_atmosphere_filter_parameters(parameters):
@@ -316,6 +347,8 @@ def load_config(path):
         setattr(paths, option, _to_path(getattr(paths, option)))
     aoi = _build_section(AoiConfig, raw.get("aoi"), "aoi")
     aoi.file = _to_path(aoi.file)
+    if "swath" in (raw.get("stack") or {}):
+        raise ConfigError("stack.swath was replaced by stack.swaths, a list: e.g. 'swaths: [IW1]'")
     stack = _build_section(StackConfig, raw.get("stack"), "stack")
     stack.start_date = _normalize_date(stack.start_date, "stack.start_date")
     stack.end_date = _normalize_date(stack.end_date, "stack.end_date")

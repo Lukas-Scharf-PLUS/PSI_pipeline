@@ -67,6 +67,27 @@ def check_free_space(path, min_free_gb, purpose):
         )
 
 
+def check_run_size(work_dir, max_run_gb, purpose):
+    """Stop with an error if the run folder is larger than ``max_run_gb`` GB (no check if None).
+
+    The free space ``df`` reports is not always the real limit: on WSL the virtual
+    disk can only grow as far as the Windows disk allows, which ``df`` cannot see.
+
+    Raises
+    ------
+    StorageError
+        If the run folder is larger than the limit. The message says what was about to start.
+    """
+    if max_run_gb is None:
+        return
+    used_gb = folder_size(work_dir) / BYTES_PER_GB
+    if used_gb > max_run_gb:
+        raise StorageError(
+            f"The run folder {work_dir} holds {used_gb:.1f} GB, more than the limit of {max_run_gb} GB, "
+            f"so {purpose} does not start (config: storage.max_run_gb)."
+        )
+
+
 def log_storage(work_dir, log_dir, label):
     """Append the run-folder size and free space after step ``label`` to the storage log.
 

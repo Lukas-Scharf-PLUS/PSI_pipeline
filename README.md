@@ -7,7 +7,7 @@ that are developed at ESA's Φ-lab:
 | Tool | Version | Role in the pipeline |
 | --- | --- | --- |
 | [phidown](https://github.com/ESA-PhiLab/phidown) | 0.1.33 | joins CDSE single-burst products into multi-burst SAFEs; optional download of missing bursts |
-| [sarpyx](https://github.com/ESA-PhiLab/sarpyx) | 1.0.1 | drives ESA SNAP's `gpt`: split, orbits, back-geocoding + ESD, interferograms, subset, StaMPS export |
+| [sarpyx](https://github.com/ESA-PhiLab/sarpyx) | 1.0.1 | drives ESA SNAP's `gpt`: split, orbits, back-geocoding + ESD, interferograms, swath merge, subset, StaMPS export |
 | [ESA SNAP](https://step.esa.int) | 14.0 | the actual SAR processing (installed separately) |
 | [StaMPS](https://github.com/dbekaert/StaMPS) `mt_prep_snap` | 4.1-beta | PS candidate selection (original C++/csh tools, **no MATLAB**) |
 | [pystamps](https://github.com/ESA-PhiLab/pystamps) (`pystamps-insar`) | 0.1.2 | StaMPS steps 1–8 in Python/Rust (**no MATLAB**) |
@@ -66,6 +66,10 @@ conda activate snap-stamps
 python -m snap_stamps run config/smoke_asc073.yaml                 # all steps
 python -m snap_stamps run config/vienna_asc073_2020_2024.yaml --steps prep stamps export compare
 python -m snap_stamps run config/vienna_asc073_2020_2024_dsm5m.yaml   # same with the 5 m city DSM
+
+# whole Vienna (IW1 + IW2): first the 5-date smoke test, then the 5 years (about a day, see "Whole Vienna")
+python -m snap_stamps run config/smoke_asc073_whole.yaml --steps snap prep stamps export
+nohup python -m snap_stamps run config/vienna_asc073_2020_2024_whole.yaml > whole_run.log 2>&1 &
 ```
 
 Steps (in this order; `--steps` selects some of them):
@@ -73,8 +77,8 @@ Steps (in this order; `--steps` selects some of them):
 | Step | What it does | Main output |
 | --- | --- | --- |
 | `download` | only with `download.enabled: true`: downloads bursts missing locally (phidown) | burst zips in `paths.burst_dir` |
-| `snap` | per date: assemble SAFE, split + orbit, coregistration (ESD), interferogram, deburst, subset, StaMPS export | `stamps/rslc`, `diff0`, `geo`, `dem` |
-| `prep` | StaMPS `mt_prep_snap`: PS candidates | `stamps/PATCH_*` |
+| `snap` | per date: assemble SAFE, per swath split + orbit, coregistration (ESD), interferogram, deburst; swath merge, subset, StaMPS export | `stamps/rslc`, `diff0`, `geo`, `dem` |
+| `prep` | StaMPS `mt_prep_snap`: PS candidates; optionally deletes the exported images afterwards | `stamps/PATCH_*` |
 | `stamps` | writes `parms.mat` from the config, then pystamps: StaMPS steps 1–8 | `stamps/parms.mat`, `stamps/*.mat` |
 | `export` | PS points with velocity and time series | `results/ps_points.parquet` |
 | `compare` | velocity comparison with EGMS (if `comparison.egms_file` is set) | `results/egms_comparison.json/.png` |
@@ -120,11 +124,18 @@ One YAML file per run. `config/example.yaml` documents every option. Main sectio
   and the DSMs of `dem_preparation` hold ellipsoid heights. The snap step reads two
   small copies of the DEM (`snap/dem/`), so a large city DSM is fine.
 - `aoi`: `bbox` [south, north, west, east] or a vector `file`, plus `buffer_m`.
-- `stack`: swath, consecutive burst IDs (≥ 2 for ESD), polarization, period,
-  optional reference date (default: date nearest the middle of the period), excluded dates.
-- `snap`: path to `gpt`, memory/threads/cache per gpt call, dates in parallel, ESD on/off.
+- `stack`: `swaths` (one sub-swath, e.g. `[IW1]`, or neighbouring ones, e.g. `[IW1, IW2]`,
+  which are joined with TOPSAR-Merge), consecutive burst IDs (≥ 2 for ESD; the same IDs
+  are used in every swath), polarization, period, optional reference date (default: date
+  nearest the middle of the period), excluded dates. The old option `swath: IW1` gives an
+  error that names the new one.
+- `snap`: path to `gpt`, memory/threads/cache per gpt call, dates in parallel, ESD on/off,
+  `keep_intermediate` (default off: every SNAP product is deleted as soon as the next
+  step has read it).
 - `stamps`: amplitude dispersion threshold, patches (the memory of StaMPS steps 1–4 grows
-  with the PS per patch × interferograms), StaMPS parameters by StaMPS name.
+  with the PS per patch × interferograms), `delete_images_after_prep` (default off: deletes
+  `rslc/*.rslc` and `diff0/*.diff` after `mt_prep_snap`, see "How it works"), StaMPS
+  parameters by StaMPS name.
 - `pystamps`: step range (steps from `start_step` on are recomputed), `native` (Rust) or
   `python` kernels, kernel threads (`cpu_workers`), patches at the same time in step 3
   (`parallel_patches`) and a memory limit (`memory_limit_gb`, default 75 % of the RAM;
@@ -134,13 +145,20 @@ One YAML file per run. `config/example.yaml` documents every option. Main sectio
   (365 days) in `stamps.parameters`. Switching it off and running `--steps export`
   (a few seconds) gives the unfiltered series.
 - `comparison`: EGMS file and column, grid size, alignment settings.
-- `storage`: minimum free disk space before a new SNAP date starts.
+- `storage`: minimum free disk space before a new SNAP date starts (`min_free_gb`) and the
+  largest allowed run folder (`max_run_gb`, default no limit): no step and no SNAP date
+  starts while the run folder is larger. On WSL `df` cannot see how much space the Windows
+  drive still has, so `max_run_gb` is the safer limit there. If a check fails during the
+  `snap` step, the dates that are already running still finish and are kept.
 
 Configs in `config/`:
 - `smoke_asc073.yaml`: 5 dates (January 2020), only to check that every step runs.
 - `vienna_asc073_2020_2024.yaml`: 208 dates of track 73 (2020–2024), central Vienna, compared with EGMS L2A 073 2020–2024.
 - `vienna_asc073_2020_2024_dsm5m.yaml`: the same with the 5 m BEV + Copernicus DSM of `dem_preparation`
   instead of the 30 m Copernicus DEM (own run folder `runs/vienna_asc073_2020_2024_dsm5m`).
+- `vienna_asc073_2020_2024_whole.yaml`: the whole of Vienna (bounding box of the city boundary),
+  IW1 + IW2, 5 m DSM, 8 × 5 patches, images deleted after `prep`, run folder limited to 85 GB.
+- `smoke_asc073_whole.yaml`: the same box with 5 dates (January 2020), to test the two swaths.
 
 ### Tests
 
@@ -171,16 +189,16 @@ SNAP-StaMPS/
 │   ├── burst_download.py         step 'download' (phidown, optional)
 │   ├── safe_assembly.py          bursts of one date -> one SAFE (phidown + burstId workaround)
 │   ├── snap_orbits.py            links local orbit files into SNAP's auxdata layout
-│   ├── snap_processing.py        step 'snap' (sarpyx / SNAP gpt, split+orbit graph)
+│   ├── snap_processing.py        step 'snap' (sarpyx / SNAP gpt, split+orbit graph, swath merge)
 │   ├── dem_crop.py               the two DEM copies for SNAP (cropped, averaged, EGM96 heights)
 │   ├── stamps_parameters.py      StaMPS default parameters -> parms.mat (replaces MATLAB)
-│   ├── stamps_prep.py            step 'prep' (mt_prep_snap via sarpyx)
+│   ├── stamps_prep.py            step 'prep' (mt_prep_snap via sarpyx, optional deletion of the images)
 │   ├── pystamps_step.py          step 'stamps' (parms.mat, pystamps steps 1-8)
 │   ├── ps_export.py              step 'export' (GeoParquet points)
 │   ├── ps_geolocation.py         height and position of each PS from StaMPS' DEM error
 │   ├── atmosphere_filter.py      StaMPS step 8 (atmosphere filter), which pystamps lacks
 │   ├── egms_comparison.py        step 'compare' (EGMS)
-│   ├── storage.py                disk space guard and storage log
+│   ├── storage.py                free space and run size guards, storage log
 │   ├── shell.py                  runs external programs with logging
 │   └── versions.py               versions.json of every run
 ├── tests/                        pytest unit tests (one test_<module>.py per module)
@@ -197,7 +215,7 @@ runs/<name>/
 ├── logs/                  pipeline.log, storage.csv, versions.json, mt_prep_snap.log, pystamps.log
 ├── snap/
 │   ├── snap_userdir/      SNAP's user folder for this run (linked orbit files, EGM96 grid)
-│   ├── reference/         reference date after split + orbit (kept)
+│   ├── reference/         reference date after split + orbit, one product per swath (kept)
 │   ├── dem/               DEM copies for SNAP (~0.04 GB each for the 5 m DSM)
 │   └── dates/<date>/      per-date work folder and snap.log (products deleted after export)
 ├── stamps/                StaMPS dataset: rslc/ diff0/ geo/ dem/ (SNAP export), PATCH_*/, *.mat
@@ -209,15 +227,17 @@ runs/<name>/
 
 ```
 CDSE burst zips ─► phidown merge ─► SNAP (via sarpyx) ─► StaMPS export ─► mt_prep_snap ─► pystamps 1-8 ─► export ─► EGMS comparison
- (1 burst each)    (2-burst SAFE)   split, orbit, ESD,   rslc/ diff0/      PS candidates    PS selection,    GeoParquet
-                                    interferogram,       geo/ dem/         (amplitude       unwrapping,
-                                    deburst, subset                        dispersion)      DEM error
+ (1 burst each)    (one SAFE per    split, orbit, ESD,   rslc/ diff0/      PS candidates    PS selection,    GeoParquet
+                    date)           interferogram,       geo/ dem/         (amplitude       unwrapping,
+                                    deburst, merge,                        dispersion)      DEM error
+                                    subset
 ```
 
 1. **Bursts → SAFE.** CDSE delivers one zip per burst. SNAP's TOPS operators,
    and ESD in particular, need a normal SLC product with neighbouring bursts
    (ESD measures the azimuth misregistration in the burst overlap). phidown's
-   `merge_burst_safes` builds that SAFE for each date.
+   `merge_burst_safes` builds that SAFE for each date, with the bursts of all
+   configured swaths.
 2. **SNAP (sarpyx).** Single-reference stack, as StaMPS PS needs: every
    secondary date is coregistered to the reference date with back-geocoding
    (orbits + DEM) and ESD, the interferogram is formed with the flat-earth phase
@@ -225,8 +245,21 @@ CDSE burst zips ─► phidown merge ─► SNAP (via sarpyx) ─► StaMPS expo
    TopoPhaseRemoval subtracts the topographic phase and adds the DEM height and
    the per-pixel lat/lon, and SNAP's `StampsExport` writes them in StaMPS'
    format. Dates run in parallel.
+   **Several swaths** (e.g. the whole of Vienna lies in IW1 and IW2): as in the
+   original SNAP2StaMPS and in sarpyx's port of it (`sarpyx.snapflow.snap2stamps`,
+   branch `topsar_export_mergeiw_subset_ext_dem`), split, coregistration,
+   interferogram and deburst run per swath, then sarpyx's `topsar_merge_products`
+   (TOPSAR-Merge) joins the coregistered products and the interferograms before the
+   subset and the export. TOPSAR-Merge only joins swaths "from the same Sentinel-1
+   product" (it compares the product names). SNAP2StaMPS starts from full SLC
+   products, which contain all swaths; here phidown names a SAFE after the time span
+   of its bursts, so all swaths of a date go into one assembled SAFE, not one SAFE
+   per swath. As for one swath, the subset comes before TopoPhaseRemoval (sarpyx's
+   branch does it the other way round), so the 5 m DSM is only needed for the AOI.
+   Without `snap.keep_intermediate` every SNAP product is deleted as soon as the
+   next step has read it, so a date needs only a few GB of temporary space.
    SNAP reads two copies of the DEM (`dem_crop.py`): for Back-Geocoding the
-   footprint of the reference product (the bursts of the swath plus 0.05°),
+   footprint of the reference products (the bursts of all swaths plus 0.05°),
    averaged to at most 1″ (~30 m); for TopoPhaseRemoval only the buffered AOI
    (plus 0.05°) at full resolution. Back-Geocoding projects every DEM point, so
    the full 5 m DSM over the whole swath made SNAP run out of memory, while 1″
@@ -239,6 +272,13 @@ CDSE burst zips ─► phidown merge ─► SNAP (via sarpyx) ─► StaMPS expo
 3. **PS candidates (`mt_prep_snap`).** Pixels with low amplitude dispersion
    (std/mean of the calibrated amplitude over time < 0.4) become candidates;
    their phase, lon/lat and DEM height are extracted.
+   After this, the exported images are no longer read: pystamps 0.1.2 reads the
+   candidates from `PATCH_*/pscands.1.*` and from `rslc/` and `diff0/` only the
+   small `.rslc.par` and `.base` files (checked in its source). With
+   `stamps.delete_images_after_prep` the images (`rslc/*.rslc`, `diff0/*.diff`;
+   ~60 GB for the whole of Vienna) are deleted once every patch has its candidate
+   files. The price: `prep` can only be repeated (e.g. with another `da_threshold`)
+   after the `snap` step was repeated (delete `snap/dates`; the reference is reused).
 4. **StaMPS steps 1–8 (pystamps).** Phase noise estimation and PS selection
    (steps 2–4), merging of patches (5), 3-D unwrapping with SNAPHU (6),
    estimation of the DEM/look-angle error (7) and the mean velocity (8).
@@ -303,7 +343,7 @@ Ready-to-paste issue texts, and the repository each one belongs to, are in
    MATLAB this prints "matlab: Command not found" and continues. Harmless here,
    because `parms.mat` is written in Python.
 7. **sarpyx 1.0.1 + SNAP 14 – TOPSAR-Split rejects burst SAFEs.** A SAFE merged
-   from CDSE bursts contains one swath only. SNAP's TOPSAR-Split refuses it
+   from the CDSE bursts of one swath contains only that swath. SNAP's TOPSAR-Split refuses it
    ("Source product should be multi sub-swath SLC burst product") unless SNAP 14's
    new option `enableSingleSwathMode` is set, and sarpyx's `topsar_split` has no
    such argument (it was written for SNAP 13). *Workaround:* `snap_processing.py`
@@ -353,7 +393,10 @@ Ready-to-paste issue texts, and the repository each one belongs to, are in
 
 Not a tool issue, but good to know: Python 3.14 starts worker processes with
 "forkserver" by default, which needs a Unix socket; some sandboxes forbid that.
-The SNAP step therefore uses the "spawn" start method.
+The SNAP step therefore uses the "spawn" start method. pystamps uses the default
+and stops with "PermissionError: Operation not permitted" in such a sandbox (not in
+a normal terminal). For tests there, a `sitecustomize.py` on `PYTHONPATH` that calls
+`multiprocessing.set_start_method("spawn", force=True)` makes it work.
 
 ## Results
 
@@ -433,3 +476,35 @@ Back-Geocoding + ESD 82 s, interferogram 43 s, deburst + subset 16 s, StampsExpo
 Run folder: 2.5 GB after `prep`, 8.1 GB after all steps (`stamps/` 7.0 GB,
 `pystamps_home/` cache 0.5 GB, `snap/` 0.5 GB, `results/` 0.2 GB); the temporary SNAP
 products of a running pair (about 4.3 GB) are deleted after each date.
+
+### Whole Vienna (`config/vienna_asc073_2020_2024_whole.yaml`)
+
+The bounding box of the city (~30 × 23 km) lies in IW1 (west, ~76 %) and IW2 (east)
+of track 73, so both swaths are processed and merged (4 bursts: 154935/154936 in
+each swath). The merged AOI image has 8904 × 2070 pixels, 33 × the central test area.
+
+**Smoke test** (`config/smoke_asc073_whole.yaml`, 5 dates of January 2020, 2026-12-14):
+all steps ran, with no gap in the PS density along the IW1/IW2 seam.
+
+| | Measured |
+| --- | --- |
+| SNAP | 407 s per date with 2 dates in parallel (≈ 3.4 min per date); peak RAM 18.2 of 23 GB; ~3.2 GB of temporary products per running date |
+| Export | 147 MB per image (`.rslc` and `.diff` each) |
+| `prep` | 47 s, 40 patches; deleting the images freed 1.2 GB |
+| pystamps | 36 min, peak RAM 6.8 GB, for 12.7 million candidates: with 5 amplitudes the amplitude dispersion means little, so 70 % of all pixels pass. Not representative of the full run. |
+| Run folder | peak 8.6 GB (during SNAP), 9.1 GB at the end |
+
+**Expected for 2020–2024 (208 dates)**, from the smoke test and the central 5 m DSM run:
+
+| | Time | Run folder |
+| --- | --- | --- |
+| `snap` | ~12 h (207 dates × 407 s / 2) | grows to ~65 GB (exported images ~57 GB, temporary products of 2 dates, reference, DEM) |
+| `prep` | ~15–30 min (reads all images) | images deleted afterwards: ~6 GB |
+| `stamps` | ~4–8 h (~1.3 million PS expected, 9 × the central area: EGMS has 9 × as many points in the box) | ~50 GB (pystamps files grow with the PS) |
+| `export`, `compare` | minutes | ~50 GB |
+| **Total** | **~17–21 h** | **peak ~65 GB**, limited by `storage.max_run_gb: 85` |
+
+Without deleting the images the run folder would need ~105 GB, more than this
+machine has. The memory of pystamps' steps 5–8 grows with the PS of all patches
+together; the memory limit (`pystamps.memory_limit_gb`) stops a step that needs too
+much with an error instead of crashing WSL.

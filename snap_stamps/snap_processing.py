@@ -5,17 +5,32 @@ the Python form of the SNAP2StaMPS graphs), written out step by step so it is
 easy to follow, and so the reference date is prepared only once. For every
 secondary date:
 
-    1. assemble a multi-burst SAFE from the CDSE burst zips      (phidown, safe_assembly.py)
-    2. TOPSAR-Split + Apply-Orbit-File                            (one SNAP graph, sarpyx run_graph)
-    3. Back-Geocoding + Enhanced Spectral Diversity (ESD)         coregistration on the reference
-    4. Interferogram with the flat-earth phase removed
-    5. TOPSAR-Deburst of the interferogram and of the coregistered SLCs
-    6. Subset of both to the (buffered) AOI
-    7. TopoPhaseRemoval on the AOI interferogram                  + elevation and lat/lon bands
-    8. StampsExport into a per-date folder, then moved into the common StaMPS folder
+    1. assemble one multi-burst SAFE from the CDSE burst zips    (phidown, safe_assembly.py)
+       of all configured swaths
+    2. TOPSAR-Split + Apply-Orbit-File, per swath                 (one SNAP graph, sarpyx run_graph)
+    3. Back-Geocoding + Enhanced Spectral Diversity (ESD),        coregistration on the reference
+       per swath
+    4. Interferogram with the flat-earth phase removed, per swath
+    5. TOPSAR-Deburst of the interferogram and of the coregistered SLCs, per swath
+    6. TOPSAR-Merge of the swaths (only with more than one swath)
+    7. Subset of both to the (buffered) AOI
+    8. TopoPhaseRemoval on the AOI interferogram                  + elevation and lat/lon bands
+    9. StampsExport into a per-date folder, then moved into the common StaMPS folder
 
 The reference date only gets steps 1-2. Secondary dates run in parallel, each
 in its own process with its own log (``snap/dates/<date>/snap.log``).
+
+Several swaths are handled as in the original SNAP2StaMPS and in sarpyx's port of
+it (``sarpyx.snapflow.snap2stamps``, branch ``topsar_export_mergeiw_subset_ext_dem``):
+coregistration and interferogram per swath, then ``topsar_merge_products`` of
+the coregistered products and of the interferograms before the StaMPS export.
+Two differences: the subset comes before TopoPhaseRemoval (as for one swath, so
+the full-resolution DEM is only needed for the AOI), and all swaths of a date go
+into ONE assembled SAFE. SNAP2StaMPS starts from full SLC products, which contain
+all swaths; TOPSAR-Merge only joins swaths "from the same Sentinel-1 product" (it
+compares the product names, and phidown names a SAFE after the time span of its bursts).
+Without ``snap.keep_intermediate`` every product is deleted as soon as the next
+step has read it, so a date with two swaths needs only a few GB of temporary space.
 
 Deviations from sarpyx's recipe (sarpyx 1.0.1), on purpose:
 - Topographic phase: the recipe computes the interferogram without
@@ -28,8 +43,8 @@ Deviations from sarpyx's recipe (sarpyx 1.0.1), on purpose:
   every pixel. They come from TopoPhaseRemoval (``outputLatLonBands``); the
   recipe's extra BandMaths step would take the ellipsoid geocoding instead,
   which is off by tens of metres for elevated points, so it is not used.
-- DEM: Back-Geocoding reads a copy of the DEM cropped to the reference footprint
-  and averaged to at most 30 m, TopoPhaseRemoval a full-resolution copy of the
+- DEM: Back-Geocoding reads a copy of the DEM cropped to the footprint of the
+  reference swaths and averaged to at most 30 m, TopoPhaseRemoval a full-resolution copy of the
   AOI (``snap/dem/``, see dem_crop.py), so a large city DSM stays fast.
 
 Finished dates are marked with a ``done`` file, so an interrupted run continues
@@ -53,7 +68,7 @@ from .aoi import buffered_bbox
 from .dem_crop import CROPPED_DEM_FOLDER, coregistration_dem, ensure_egm96_grid, topography_dem
 from .safe_assembly import assemble_safe, remove_safe
 from .snap_orbits import link_orbit_files
-from .storage import check_free_space, log_storage
+from .storage import StorageError, check_free_space, check_run_size, log_storage
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +100,7 @@ class SnapSettings:
     timeout_seconds: int
     snap_userdir: str
     java_tmp_dir: str
-    swath: str
+    swaths: tuple             # neighbouring sub-swaths, in order (IW1, IW2, ...)
     polarization: str
     esd: bool
     dem_file: str             # Back-Geocoding (coarse copy, whole swath)
@@ -132,10 +147,10 @@ def _prepare_java_environment(settings):
 def split_orbit_graph(safe_path, output_path, swath, polarization):
     """Return the SNAP graph XML: Read -> TOPSAR-Split -> Apply-Orbit-File -> Write (BEAM-DIMAP).
 
-    Why a graph instead of sarpyx's ``topsar_split``: the SAFE assembled by phidown
-    contains only one swath, and TOPSAR-Split rejects such products ("Source
-    product should be multi sub-swath SLC burst product") unless SNAP 14's
-    ``enableSingleSwathMode`` is set. sarpyx 1.0.1 does not offer that option, so
+    Why a graph instead of sarpyx's ``topsar_split``: with one configured swath the
+    SAFE assembled by phidown contains only that swath, and TOPSAR-Split rejects such
+    products ("Source product should be multi sub-swath SLC burst product") unless
+    SNAP 14's ``enableSingleSwathMode`` is set. sarpyx 1.0.1 does not offer that option, so
     the graph is run with sarpyx's public ``run_graph``. Running both operators in
     one graph also saves writing the split product to disk.
     """
@@ -178,15 +193,58 @@ def split_orbit_graph(safe_path, output_path, swath, polarization):
 """
 
 
-def split_and_apply_orbit(safe_path, outdir, date, settings):
-    """TOPSAR-Split (swath, polarization, all bursts) and Apply-Orbit-File; return the orbit product."""
+def split_and_apply_orbit(safe_path, outdir, name, swath, settings):
+    """TOPSAR-Split (one swath, polarization, all bursts) and Apply-Orbit-File; return ``<name>_orb.dim``."""
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
-    output_path = outdir / f"{date}_orb.dim"
-    graph_path = outdir / f"{date}_split_orbit_graph.xml"
-    graph_path.write_text(split_orbit_graph(safe_path, output_path, settings.swath, settings.polarization))
+    output_path = outdir / f"{name}_orb.dim"
+    graph_path = outdir / f"{name}_split_orbit_graph.xml"
+    graph_path.write_text(split_orbit_graph(safe_path, output_path, swath, settings.polarization))
     gpt = _gpt(safe_path, outdir, settings)
-    return _require(gpt.run_graph(graph_path, output_path), gpt, "TOPSAR-Split + Apply-Orbit-File")
+    return _require(gpt.run_graph(graph_path, output_path), gpt, f"TOPSAR-Split + Apply-Orbit-File ({swath})")
+
+
+def split_swaths(burst_zips_by_swath, outdir, date, settings):
+    """Assemble one SAFE of all swaths of a date and split it into one orbit-corrected product per swath.
+
+    Returns
+    -------
+    dict[str, Path]
+        Swath -> product ``<date>_<swath>_orb.dim`` in ``outdir``.
+    """
+    outdir = Path(outdir)
+    all_zips = [zip_path for swath in settings.swaths for zip_path in burst_zips_by_swath[swath]]
+    safe = assemble_safe(all_zips, outdir / "safe")
+    products = {swath: split_and_apply_orbit(safe, outdir, f"{date}_{swath}", swath, settings)
+                for swath in settings.swaths}
+    remove_safe(safe)
+    return products
+
+
+def merge_swaths(products, outdir, name, settings):
+    """TOPSAR-Merge of the debursted products of neighbouring swaths; return ``<name>.dim``.
+
+    sarpyx's ``topsar_merge_products`` runs ProductSet-Reader -> TOPSAR-Merge -> Write
+    (its ``topsar_merge`` takes only one source product). TOPSAR-Merge only joins
+    swaths of the same Sentinel-1 product, see the module docstring.
+    """
+    gpt = _gpt(products[0], outdir, settings)
+    result = gpt.topsar_merge_products(source_products=[Path(product) for product in products],
+                                       selected_polarisations=[settings.polarization], output_name=name)
+    return _require(result, gpt, "TOPSAR-Merge")
+
+
+def delete_products(settings, *products):
+    """Delete BEAM-DIMAP products (``.dim`` file and ``.data`` folder) that the next steps no longer need.
+
+    Nothing is deleted with ``snap.keep_intermediate: true``.
+    """
+    if settings.keep_intermediate:
+        return
+    for product in products:
+        product = Path(product)
+        shutil.rmtree(product.with_suffix(".data"), ignore_errors=True)
+        product.unlink(missing_ok=True)
 
 
 def coregister(reference_product, secondary_product, outdir, pair_name, settings):
@@ -276,29 +334,60 @@ def export_for_stamps(coreg_product, ifg_product, export_dir, settings):
     return _require(result, gpt, "StampsExport")
 
 
-def prepare_reference(burst_zips, reference_date, reference_dir, settings):
-    """Assemble, split and orbit-correct the reference date once; return its orbit product.
+def prepare_reference(burst_zips_by_swath, reference_date, reference_dir, settings):
+    """Assemble, split and orbit-correct the reference date once; return its products.
 
-    An existing reference product is reused (marked done).
+    Existing reference products are reused (marked done).
+
+    Returns
+    -------
+    dict[str, Path]
+        Swath -> reference product ``<date>_<swath>_orb.dim``.
     """
     reference_dir = Path(reference_dir)
-    product = reference_dir / f"{reference_date}_orb.dim"
-    if (reference_dir / DONE_MARKER).exists() and product.exists():
-        logger.info("Reference product exists: %s", product)
-        return product
+    products = {swath: reference_dir / f"{reference_date}_{swath}_orb.dim" for swath in settings.swaths}
+    if (reference_dir / DONE_MARKER).exists() and all(product.exists() for product in products.values()):
+        logger.info("Reference products exist: %s", ", ".join(str(product) for product in products.values()))
+        return products
     _prepare_java_environment(settings)
-    safe = assemble_safe(burst_zips, reference_dir / "safe")
-    product = split_and_apply_orbit(safe, reference_dir, reference_date, settings)
-    remove_safe(safe)
-    (reference_dir / DONE_MARKER).write_text(str(product) + "\n")
-    return product
+    products = split_swaths(burst_zips_by_swath, reference_dir, reference_date, settings)
+    (reference_dir / DONE_MARKER).write_text("".join(f"{product}\n" for product in products.values()))
+    return products
 
 
-def process_secondary_date(date, burst_zips, reference_product, reference_date, date_dir, settings):
-    """Run steps 1-7 for one secondary date; return the folder with its StaMPS export.
+def coregister_swath(reference_product, secondary_product, outdir, pair_name, settings):
+    """Steps 3-5 for one swath: Back-Geocoding + ESD, interferogram, deburst.
 
-    Runs in a worker process. sarpyx prints gpt's output to stdout, so stdout and
-    stderr of this process go to ``<date_dir>/snap.log``.
+    Returns
+    -------
+    tuple[Path, Path]
+        The debursted coregistered product and the debursted interferogram.
+    """
+    coreg = coregister(reference_product, secondary_product, outdir, pair_name, settings)
+    delete_products(settings, secondary_product)
+    ifg = flat_earth_interferogram(coreg, outdir, pair_name, settings)
+    ifg_debursted = deburst(ifg, outdir, f"{pair_name}_ifg_deb", settings)
+    delete_products(settings, ifg)
+    coreg_debursted = deburst(coreg, outdir, f"{pair_name}_coreg_deb", settings)
+    delete_products(settings, coreg)
+    return coreg_debursted, ifg_debursted
+
+
+def join_swaths(products, outdir, name, settings):
+    """Return the only product, or TOPSAR-Merge several swath products into ``<name>.dim``."""
+    if len(products) == 1:
+        return products[0]
+    merged = merge_swaths(products, outdir, name, settings)
+    delete_products(settings, *products)
+    return merged
+
+
+def process_secondary_date(date, burst_zips_by_swath, reference_products, reference_date, date_dir, settings):
+    """Run steps 1-9 for one secondary date; return the folder with its StaMPS export.
+
+    ``burst_zips_by_swath`` and ``reference_products`` map each swath to its burst
+    zips and reference product. Runs in a worker process. sarpyx prints gpt's
+    output to stdout, so stdout and stderr of this process go to ``<date_dir>/snap.log``.
     """
     date_dir = Path(date_dir)
     date_dir.mkdir(parents=True, exist_ok=True)
@@ -308,16 +397,20 @@ def process_secondary_date(date, burst_zips, reference_product, reference_date, 
     with open(date_dir / "snap.log", "a") as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
         _prepare_java_environment(settings)
         work = date_dir / "work"
-        safe = assemble_safe(burst_zips, work / "safe")
-        secondary = split_and_apply_orbit(safe, work, date, settings)
-        remove_safe(safe)
-        coreg = coregister(reference_product, secondary, work, pair, settings)
-        ifg = flat_earth_interferogram(coreg, work, pair, settings)
-        ifg_debursted = deburst(ifg, work, f"{pair}_ifg_deb", settings)
-        coreg_debursted = deburst(coreg, work, f"{pair}_coreg_deb", settings)
+        secondaries = split_swaths(burst_zips_by_swath, work, date, settings)
+        coreg_parts, ifg_parts = [], []
+        for swath in settings.swaths:
+            coreg_debursted, ifg_debursted = coregister_swath(reference_products[swath], secondaries[swath],
+                                                              work, f"{pair}_{swath}", settings)
+            coreg_parts.append(coreg_debursted)
+            ifg_parts.append(ifg_debursted)
+        coreg_debursted = join_swaths(coreg_parts, work, f"{pair}_coreg_deb", settings)
+        ifg_debursted = join_swaths(ifg_parts, work, f"{pair}_ifg_deb", settings)
         ifg_subset = subset_to_aoi(ifg_debursted, work, f"{pair}_ifg_subset", settings)
         coreg_aoi = subset_to_aoi(coreg_debursted, work, f"{pair}_coreg_aoi", settings)
+        delete_products(settings, ifg_debursted, coreg_debursted)
         ifg_aoi = remove_topographic_phase(ifg_subset, work, f"{pair}_ifg_aoi", settings)
+        delete_products(settings, ifg_subset)
         check_stamps_bands(ifg_aoi)
         shutil.rmtree(export_dir, ignore_errors=True)  # a half-written export of an earlier attempt
         export_for_stamps(coreg_aoi, ifg_aoi, export_dir, settings)
@@ -378,7 +471,7 @@ def build_settings(config):
         timeout_seconds=config.snap.timeout_seconds,
         snap_userdir=str(snap_userdir),
         java_tmp_dir=str(config.snap_dir / "java_tmp"),
-        swath=config.stack.swath,
+        swaths=tuple(config.stack.swaths),
         polarization=config.stack.polarization,
         esd=config.snap.esd,
         # Both are replaced by the cropped copies once the reference product exists (run_snap).
@@ -409,10 +502,10 @@ def run_snap(config):
     logger.info("AOI subset (buffered): %s", settings.aoi_wkt)
 
     check_free_space(config.paths.work_dir, config.storage.min_free_gb, "preparing the reference date")
-    reference_product = prepare_reference(stack.zips_by_date[stack.reference_date], stack.reference_date,
-                                          config.snap_dir / REFERENCE_FOLDER, settings)
+    reference_products = prepare_reference(stack.zips_by_date[stack.reference_date], stack.reference_date,
+                                           config.snap_dir / REFERENCE_FOLDER, settings)
     # The reference needs no DEM (split + orbit only). The pairs get two copies of the
-    # DEM (see dem_crop.py): a coarse one of the swath and a full-resolution one of the AOI.
+    # DEM (see dem_crop.py): a coarse one of all swaths and a full-resolution one of the AOI.
     # SNAP adds the EGM96 geoid to both copies, so ellipsoid heights become geoid heights first.
     south, north, west, east = buffered_bbox(config.aoi)
     dem_dir = config.snap_dir / CROPPED_DEM_FOLDER
@@ -420,30 +513,40 @@ def run_snap(config):
                   if config.paths.dem_vertical_datum == "ellipsoid" else None)
     settings = replace(
         settings,
-        dem_file=str(coregistration_dem(config.paths.dem_file, reference_product, dem_dir, geoid_grid)),
+        dem_file=str(coregistration_dem(config.paths.dem_file, list(reference_products.values()), dem_dir,
+                                        geoid_grid)),
         topography_dem_file=str(topography_dem(config.paths.dem_file, (west, south, east, north), dem_dir,
                                                geoid_grid)),
     )
 
     dates_dir = config.snap_dir / DATES_FOLDER
     todo = [date for date in stack.secondary_dates if not (dates_dir / date / DONE_MARKER).exists()]
-    logger.info("%d of %d secondary dates to process (%d already done), %d at a time",
+    logger.info("%d of %d secondary dates to process (%d already done), %d at a time, swaths %s",
                 len(todo), len(stack.secondary_dates), len(stack.secondary_dates) - len(todo),
-                config.snap.parallel_pairs)
+                config.snap.parallel_pairs, "+".join(settings.swaths))
     failed = {}
     waiting = list(todo)
     running = {}
     finished = 0
+    storage_error = None
     with ProcessPoolExecutor(max_workers=config.snap.parallel_pairs,
                              mp_context=multiprocessing.get_context(WORKER_START_METHOD)) as pool:
-        while waiting or running:
-            # Start new dates only while a slot is free, and only with enough disk space:
-            # dates that are already running still finish.
-            while waiting and len(running) < config.snap.parallel_pairs:
-                date = waiting.pop(0)
-                check_free_space(config.paths.work_dir, config.storage.min_free_gb, f"processing {date}")
-                running[pool.submit(process_secondary_date, date, stack.zips_by_date[date], reference_product,
+        while running or (waiting and storage_error is None):
+            # Start new dates only while a slot is free and the storage checks pass.
+            # After a failed check no new date starts, but running dates still finish
+            # and are moved into the StaMPS folder, so their work is not lost.
+            while waiting and storage_error is None and len(running) < config.snap.parallel_pairs:
+                date = waiting[0]
+                storage_error = _storage_problem(config, f"processing {date}")
+                if storage_error is not None:
+                    logger.error("%s Running dates still finish; %d date(s) are not started.",
+                                 storage_error, len(waiting))
+                    break
+                waiting.pop(0)
+                running[pool.submit(process_secondary_date, date, stack.zips_by_date[date], reference_products,
                                     stack.reference_date, dates_dir / date, settings)] = date
+            if not running:
+                break
             done, _ = wait(running, return_when=FIRST_COMPLETED)
             for future in done:
                 date = running.pop(future)
@@ -462,8 +565,20 @@ def run_snap(config):
                 if finished % 10 == 0:
                     log_storage(config.paths.work_dir, config.log_dir, f"snap ({finished}/{len(todo)} dates)")
 
+    if storage_error is not None:
+        raise storage_error
     if failed:
         raise SnapError(
             f"{len(failed)} date(s) failed: {', '.join(sorted(failed))}. Rerun the step to retry them, "
             "or add them to stack.exclude_dates. Details in snap/dates/<date>/snap.log"
         )
+
+
+def _storage_problem(config, purpose):
+    """Run both storage checks; return the ``StorageError`` instead of raising it (None if all is fine)."""
+    try:
+        check_free_space(config.paths.work_dir, config.storage.min_free_gb, purpose)
+        check_run_size(config.paths.work_dir, config.storage.max_run_gb, purpose)
+    except StorageError as error:
+        return error
+    return None

@@ -1,0 +1,41 @@
+# Smoke test for the whole of Vienna: 5 dates (January 2020), ascending track 73,
+# both swaths (IW1 + IW2, TOPSAR-Merge), same box, DSM and patches as
+# vienna_asc073_2020_2024_whole.yaml. Checks that every step runs with two swaths
+# and measures time and storage per date; 5 dates are far too few for meaningful PS.
+# Run with:  python -m snap_stamps run config/smoke_asc073_whole.yaml --steps snap prep stamps export
+
+paths:
+  burst_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/bursts
+  orbit_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/orbits
+  dem_file: /home/lukas/projects/ADUCAT/data/dem/dem_preparation/output/vienna_bevdsm_cop30_ellipsoid_5m.tif
+  dem_vertical_datum: ellipsoid
+  work_dir: runs/smoke_asc073_whole
+
+aoi:
+  bbox: [48.1162927662246176, 48.3251054142921816, 16.1792116578268050, 16.5896908084970605]
+  buffer_m: 200
+
+stack:
+  swaths: [IW1, IW2]
+  burst_ids: [154935, 154936]
+  polarization: VV
+  start_date: "20200101"
+  end_date: "20200131"
+  relative_orbit: 73
+
+snap:
+  parallel_pairs: 2
+  memory: 6G
+  threads: 8
+
+stamps:
+  range_patches: 8
+  azimuth_patches: 5
+  delete_images_after_prep: true      # tested here too
+
+pystamps:
+  parallel_patches: 4
+
+storage:
+  min_free_gb: 30
+  max_run_gb: 40

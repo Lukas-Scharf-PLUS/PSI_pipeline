@@ -1,6 +1,6 @@
 """Download step: fetch missing bursts from CDSE with phidown (optional).
 
-Searches the CDSE burst catalogue for the configured bursts (burst IDs, swath,
+Searches the CDSE burst catalogue for the configured bursts (burst IDs, swaths,
 polarization, relative orbit, period) and downloads every burst that has no
 local zip yet, with CDSE's "burst on demand" service. Downloads go to
 ``<burst_dir>/t<orbit>_<burst id>_<swath>/``, the layout already used for the
@@ -33,7 +33,7 @@ def _end_of_day(date):
     return f"{date[:4]}-{date[4:6]}-{date[6:]}T23:59:59"
 
 
-def search_bursts(stack_config, burst_id):
+def search_bursts(stack_config, swath, burst_id):
     """Return the CDSE catalogue entries (pandas DataFrame) of one burst over the configured period."""
     from phidown.search import CopernicusDataSearcher
 
@@ -41,7 +41,7 @@ def search_bursts(stack_config, burst_id):
     searcher.query_by_filter(
         burst_mode=True,
         burst_id=burst_id,
-        swath_identifier=stack_config.swath,
+        swath_identifier=swath,
         polarisation_channels=stack_config.polarization,
         relative_orbit_number=stack_config.relative_orbit,
         start_date=_iso(stack_config.start_date),
@@ -52,18 +52,19 @@ def search_bursts(stack_config, burst_id):
 
 
 def missing_bursts(config):
-    """Return [(catalogue id, burst id, date)] of bursts in the catalogue without a local zip."""
+    """Return [(catalogue id, swath, burst id, date)] of bursts in the catalogue without a local zip."""
     stack_config = config.stack
-    local = {(burst.burst_id, burst.date) for burst in find_burst_zips(
-        config.paths.burst_dir, stack_config.swath, stack_config.polarization, stack_config.burst_ids)}
+    local = {(burst.swath, burst.burst_id, burst.date) for burst in find_burst_zips(
+        config.paths.burst_dir, stack_config.swaths, stack_config.polarization, stack_config.burst_ids)}
     missing = []
-    for burst_id in stack_config.burst_ids:
-        results = search_bursts(stack_config, burst_id)
-        for _, row in results.iterrows():
-            date = str(row["ContentDate"]["Start"])[:10].replace("-", "")
-            if (burst_id, date) not in local and date not in stack_config.exclude_dates:
-                missing.append((row["Id"], burst_id, date))
-        logger.info("Burst %s: %d in the catalogue", burst_id, len(results))
+    for swath in stack_config.swaths:
+        for burst_id in stack_config.burst_ids:
+            results = search_bursts(stack_config, swath, burst_id)
+            for _, row in results.iterrows():
+                date = str(row["ContentDate"]["Start"])[:10].replace("-", "")
+                if (swath, burst_id, date) not in local and date not in stack_config.exclude_dates:
+                    missing.append((row["Id"], swath, burst_id, date))
+            logger.info("Burst %s %s: %d in the catalogue", swath, burst_id, len(results))
     return missing
 
 
@@ -91,8 +92,7 @@ def run_download(config):
     if not missing:
         return
     token = TokenManager(username, password)  # refreshes the token during long downloads
-    for number, (catalogue_id, burst_id, date) in enumerate(missing, start=1):
-        folder = Path(config.paths.burst_dir) / (
-            f"t{config.stack.relative_orbit:03d}_{burst_id}_{config.stack.swath.lower()}")
-        logger.info("[%d/%d] downloading burst %s of %s", number, len(missing), burst_id, date)
+    for number, (catalogue_id, swath, burst_id, date) in enumerate(missing, start=1):
+        folder = Path(config.paths.burst_dir) / f"t{config.stack.relative_orbit:03d}_{burst_id}_{swath.lower()}"
+        logger.info("[%d/%d] downloading burst %s %s of %s", number, len(missing), swath, burst_id, date)
         download_burst_on_demand(catalogue_id, token, folder, retry_count=3)

@@ -17,7 +17,7 @@ def config_file(tmp_path):
                   "dem_file": str(tmp_path / "dem.tif"), "dem_vertical_datum": "egm2008",
                   "work_dir": str(tmp_path / "run")},
         "aoi": {"bbox": [48.17, 48.22, 16.34, 16.37]},
-        "stack": {"swath": "IW1", "burst_ids": [154936, 154935], "start_date": 20200101,
+        "stack": {"swaths": ["IW1"], "burst_ids": [154936, 154935], "start_date": 20200101,
                   "end_date": "2020-12-31"},
     }
 
@@ -38,6 +38,36 @@ def test_minimal_config_gets_defaults_and_normalized_values(config_file):
     assert config.stack.burst_ids == [154935, 154936]  # sorted
     assert config.snap.esd and config.pystamps.kernels == "native"
     assert config.stamps_dir == config.paths.work_dir / "stamps"
+
+
+def test_swaths_are_sorted(config_file):
+    assert load_config(config_file(stack={"swaths": ["IW2", "IW1"]})).stack.swaths == ["IW1", "IW2"]
+
+
+@pytest.mark.parametrize("swaths, message", [
+    ("IW1", "must be a list"),
+    ([], "must be a list"),
+    (["IW4"], "not in"),
+    (["IW1", "IW1"], "twice"),
+    (["IW1", "IW3"], "neighbours"),
+])
+def test_invalid_swaths_are_rejected(config_file, swaths, message):
+    with pytest.raises(ConfigError, match=message):
+        load_config(config_file(stack={"swaths": swaths}))
+
+
+def test_old_swath_option_gets_a_clear_message(config_file):
+    with pytest.raises(ConfigError, match="stack.swaths"):
+        load_config(config_file(stack={"swath": "IW1"}))
+
+
+def test_storage_options_default_and_explicit(config_file):
+    config = load_config(config_file())
+    assert config.storage.max_run_gb is None and config.stamps.delete_images_after_prep is False
+    config = load_config(config_file(storage={"max_run_gb": 85}, stamps={"delete_images_after_prep": True}))
+    assert config.storage.max_run_gb == 85 and config.stamps.delete_images_after_prep is True
+    with pytest.raises(ConfigError, match="max_run_gb"):
+        load_config(config_file(storage={"max_run_gb": 0}))
 
 
 def test_unknown_option_is_rejected(config_file):

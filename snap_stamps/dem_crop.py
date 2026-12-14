@@ -2,13 +2,14 @@
 
 SNAP uses the DEM in two places, with very different needs:
 
-* **Coregistration** (Back-Geocoding + ESD) covers the whole split product (all
-  bursts of the swath: ESD uses the burst overlaps across the swath). Back-Geocoding
+* **Coregistration** (Back-Geocoding + ESD) covers the whole split product of
+  each swath (all its bursts: ESD uses the burst overlaps across the swath). Back-Geocoding
   projects every DEM point into both images, so its time and memory grow with the
   number of DEM points: with the 5 m city DSM it ran out of its 6 GB Java heap
   after 6.5 min at 70 % (the 30 m DEM takes 82 s). The coregistration does not
-  need fine heights, so this copy is cut to the reference footprint (+ margin)
-  and averaged to at most 1 arcsecond (~30 m, the Copernicus DEM's grid).
+  need fine heights, so this copy is cut to the footprint of the reference
+  products of all swaths (+ margin) and averaged to at most 1 arcsecond (~30 m,
+  the Copernicus DEM's grid).
 * **Topographic phase, heights and lat/lon** (TopoPhaseRemoval) only run on the
   AOI subset, so this copy is cut to the buffered AOI (+ margin) at the DEM's full
   resolution: a few MB even for the 5 m DSM.
@@ -160,6 +161,12 @@ def expand_bounds(bounds, margin_deg):
     return west - margin_deg, south - margin_deg, east + margin_deg, north + margin_deg
 
 
+def union_bounds(bounds_list):
+    """Return the bounds ``(west, south, east, north)`` that enclose all given bounds."""
+    wests, souths, easts, norths = zip(*bounds_list)
+    return min(wests), min(souths), max(easts), max(norths)
+
+
 def raster_bounds(dataset):
     """Return the lon/lat bounds ``(west, south, east, north)`` of a north-up GDAL dataset."""
     left, pixel_width, _, top, _, pixel_height = dataset.GetGeoTransform()
@@ -240,12 +247,14 @@ def crop_dem(dem_file, bounds, output_file, coarsest_pixel_deg=None, geoid_grid=
     return output_file
 
 
-def coregistration_dem(dem_file, reference_product, output_dir, geoid_grid=None):
-    """DEM copy for Back-Geocoding: reference footprint + margin, at most 1 arcsecond pixels.
+def coregistration_dem(dem_file, reference_products, output_dir, geoid_grid=None):
+    """DEM copy for Back-Geocoding: footprint of all reference products + margin, at most 1 arcsecond pixels.
 
+    ``reference_products``: the reference product (BEAM-DIMAP ``.dim``) of every swath.
     ``geoid_grid``: SNAP's EGM96 grid if the DEM holds ellipsoid heights (see module docstring).
     """
-    bounds = expand_bounds(read_footprint(reference_product), DEM_MARGIN_DEG)
+    footprint = union_bounds([read_footprint(product) for product in reference_products])
+    bounds = expand_bounds(footprint, DEM_MARGIN_DEG)
     output_file = Path(output_dir) / f"{Path(dem_file).stem}_coregistration.tif"
     return crop_dem(dem_file, bounds, output_file, coarsest_pixel_deg=COREGISTRATION_DEM_RESOLUTION_DEG,
                     geoid_grid=geoid_grid)

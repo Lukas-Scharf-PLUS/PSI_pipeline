@@ -10,8 +10,9 @@ downloaders that name the zip after it, like InSAR_pipeline_new, inherit that. S
 only date, burst ID, swath and polarization are taken from the name. The platform
 comes from the SAFE itself later.
 
-A date is used only if *all* configured bursts exist for it, because SNAP's ESD
-needs the burst overlap and every date must cover the same area.
+A date is used only if *all* configured bursts exist for it, in every configured
+swath, because SNAP's ESD needs the burst overlap and every date must cover the
+same area.
 """
 
 import csv
@@ -45,7 +46,7 @@ class BurstZip:
 class BurstStack:
     """The dates of the stack and the burst zips of each date.
 
-    ``zips_by_date`` maps 'YYYYMMDD' to the zips of that date, sorted by burst ID.
+    ``zips_by_date`` maps 'YYYYMMDD' to ``{swath: [zip paths sorted by burst ID]}``.
     """
 
     reference_date: str
@@ -76,45 +77,48 @@ def parse_burst_zip(path):
     )
 
 
-def find_burst_zips(burst_dir, swath, polarization, burst_ids):
-    """Return all burst zips below ``burst_dir`` for the given swath, polarization and burst IDs."""
-    wanted_ids = set(burst_ids)
+def find_burst_zips(burst_dir, swaths, polarization, burst_ids):
+    """Return all burst zips below ``burst_dir`` for the given swaths, polarization and burst IDs."""
+    wanted_ids, wanted_swaths = set(burst_ids), set(swaths)
     found = []
     for path in sorted(Path(burst_dir).rglob("*.zip")):
         burst = parse_burst_zip(path)
-        if burst and burst.swath == swath and burst.polarization == polarization and burst.burst_id in wanted_ids:
+        if (burst and burst.swath in wanted_swaths and burst.polarization == polarization
+                and burst.burst_id in wanted_ids):
             found.append(burst)
     return found
 
 
-def group_complete_dates(bursts, burst_ids, start_date, end_date, exclude_dates=()):
-    """Group burst zips by date and keep only dates that have every burst.
+def group_complete_dates(bursts, swaths, burst_ids, start_date, end_date, exclude_dates=()):
+    """Group burst zips by date and keep only dates that have every burst in every swath.
 
     Returns
     -------
     tuple[dict, dict]
-        ``complete``: date -> list of zip paths (sorted by burst ID);
-        ``incomplete``: date -> list of missing burst IDs (for the log).
+        ``complete``: date -> {swath: list of zip paths (sorted by burst ID)};
+        ``incomplete``: date -> list of missing bursts like 'IW2 154936' (for the log).
     """
     by_date = {}
     for burst in bursts:
         if not start_date <= burst.date <= end_date or burst.date in exclude_dates:
             continue
         per_burst = by_date.setdefault(burst.date, {})
-        if burst.burst_id in per_burst:
+        key = (burst.swath, burst.burst_id)
+        if key in per_burst:
             # Two zips of the same burst and date: keep the first (sorted by name), but say so.
-            logger.warning("Duplicate burst %s on %s: using %s, ignoring %s", burst.burst_id, burst.date,
-                           per_burst[burst.burst_id].name, burst.path.name)
+            logger.warning("Duplicate burst %s %s on %s: using %s, ignoring %s", burst.swath, burst.burst_id,
+                           burst.date, per_burst[key].name, burst.path.name)
             continue
-        per_burst[burst.burst_id] = burst.path
+        per_burst[key] = burst.path
 
     complete, incomplete = {}, {}
     for date, per_burst in sorted(by_date.items()):
-        missing = [burst_id for burst_id in burst_ids if burst_id not in per_burst]
+        missing = [f"{swath} {burst_id}" for swath in swaths for burst_id in burst_ids
+                   if (swath, burst_id) not in per_burst]
         if missing:
             incomplete[date] = missing
         else:
-            complete[date] = [per_burst[burst_id] for burst_id in burst_ids]
+            complete[date] = {swath: [per_burst[(swath, burst_id)] for burst_id in burst_ids] for swath in swaths}
     return complete, incomplete
 
 
@@ -152,15 +156,16 @@ def build_stack(config):
         If no complete date is found or the reference date is not usable.
     """
     stack_config = config.stack
-    bursts = find_burst_zips(config.paths.burst_dir, stack_config.swath, stack_config.polarization,
+    bursts = find_burst_zips(config.paths.burst_dir, stack_config.swaths, stack_config.polarization,
                              stack_config.burst_ids)
-    complete, incomplete = group_complete_dates(bursts, stack_config.burst_ids, stack_config.start_date,
-                                                stack_config.end_date, set(stack_config.exclude_dates))
+    complete, incomplete = group_complete_dates(bursts, stack_config.swaths, stack_config.burst_ids,
+                                                stack_config.start_date, stack_config.end_date,
+                                                set(stack_config.exclude_dates))
     for date, missing in incomplete.items():
         logger.warning("Skipping %s: burst(s) %s missing", date, missing)
     if not complete:
         raise ValueError(
-            f"No date with all bursts {stack_config.burst_ids} ({stack_config.swath}, {stack_config.polarization}) "
+            f"No date with all bursts {stack_config.burst_ids} in {stack_config.swaths} ({stack_config.polarization}) "
             f"between {stack_config.start_date} and {stack_config.end_date} in {config.paths.burst_dir}"
         )
     reference = choose_reference_date(complete, stack_config.reference_date)
@@ -178,5 +183,6 @@ def write_stack_table(stack, path):
         writer.writerow(["date", "role", "burst_zips"])
         for date in stack.dates:
             role = "reference" if date == stack.reference_date else "secondary"
-            writer.writerow([date, role, ";".join(str(zip_path) for zip_path in stack.zips_by_date[date])])
+            zips = [zip_path for paths in stack.zips_by_date[date].values() for zip_path in paths]
+            writer.writerow([date, role, ";".join(str(zip_path) for zip_path in zips)])
     return path

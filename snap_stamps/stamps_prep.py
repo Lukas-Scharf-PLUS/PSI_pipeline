@@ -14,6 +14,13 @@ It is started through sarpyx (``sarpyx.snapflow.stamps.run_stamps_prep``), the
 same way sarpyx's SNAP2StaMPS recipe does it. Its one MATLAB call (default
 parameters) fails harmlessly ("matlab: Command not found"): the parameters are
 written in Python by the 'stamps' step (``stamps_parameters.py``).
+
+After this step the exported images are no longer needed: pystamps reads the
+candidates from ``PATCH_*/pscands.1.*`` and from rslc/ and diff0/ only the small
+``.rslc.par`` and ``.base`` files. With ``stamps.delete_images_after_prep`` the
+images (``rslc/*.rslc``, ``diff0/*.diff``, most of the run folder) are deleted
+here. The price: running 'prep' again (e.g. with another ``da_threshold``)
+needs the 'snap' step again.
 """
 
 import logging
@@ -23,6 +30,7 @@ from pathlib import Path
 
 from .bursts import build_stack
 from .stamps_parameters import read_par_value
+from .storage import BYTES_PER_GB
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +38,10 @@ REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 STAMPS_ROOT = REPOSITORY_ROOT / "third_party" / "StaMPS"
 STAMPS_BIN = STAMPS_ROOT / "bin"
 PREP_COMMAND = STAMPS_BIN / "mt_prep_snap"
+# Large exported images that only mt_prep_snap reads: (subfolder, file pattern).
+EXPORTED_IMAGES = (("rslc", "*.rslc"), ("diff0", "*.diff"))
+# Candidate files of every patch that pystamps reads instead of the images.
+CANDIDATE_FILES = ("pscands.1.ij", "pscands.1.ll", "pscands.1.ph", "pscands.1.hgt", "pscands.1.da")
 
 
 class StampsExportError(RuntimeError):
@@ -54,6 +66,12 @@ def check_export(stamps_dir, reference_date, secondary_dates):
         If a date is missing, an extra date is present, or the image sizes differ.
     """
     stamps_dir = Path(stamps_dir)
+    if images_were_deleted(stamps_dir):
+        raise StampsExportError(
+            "The exported images (rslc/*.rslc, diff0/*.diff) were deleted after an earlier 'prep' "
+            "(stamps.delete_images_after_prep). To run 'prep' again, export them again: delete the "
+            "folder snap/dates of the run and run the 'snap' step again (the reference product is reused)."
+        )
     expected = {reference_date, *secondary_dates}
     rslc_dates = {path.name.split(".")[0] for path in (stamps_dir / "rslc").glob("*.rslc")}
     diff_dates = {path.stem.split("_")[-1] for path in (stamps_dir / "diff0").glob("*.diff")}
@@ -75,6 +93,51 @@ def check_export(stamps_dir, reference_date, secondary_dates):
     if len(set(sizes.values())) != 1:
         raise StampsExportError(f"Exported images have different sizes (width, length): {sizes}")
     return next(iter(sizes.values()))
+
+
+def images_were_deleted(stamps_dir):
+    """Return True if an SLC has its ``.rslc.par`` but not its ``.rslc`` (images deleted after 'prep')."""
+    rslc_dir = Path(stamps_dir) / "rslc"
+    return any(not par_file.with_suffix("").exists() for par_file in rslc_dir.glob("*.rslc.par"))
+
+
+def missing_candidate_files(stamps_dir):
+    """Return the ``PATCH_*/pscands.1.*`` files that are missing or empty (none if no patch exists)."""
+    missing = []
+    for patch_dir in sorted(Path(stamps_dir).glob("PATCH_*")):
+        for name in CANDIDATE_FILES:
+            path = patch_dir / name
+            if not path.exists() or path.stat().st_size == 0:
+                missing.append(f"{patch_dir.name}/{name}")
+    return missing
+
+
+def delete_exported_images(stamps_dir):
+    """Delete the exported images (``rslc/*.rslc``, ``diff0/*.diff``) once the candidates exist.
+
+    ``.par``, ``.base``, ``geo/`` and ``dem/`` are kept: pystamps and the export read them.
+
+    Returns
+    -------
+    int
+        Bytes freed (0 if nothing was deleted).
+
+    Raises
+    ------
+    StampsExportError
+        If a patch lacks a candidate file (nothing is deleted then).
+    """
+    stamps_dir = Path(stamps_dir)
+    missing = missing_candidate_files(stamps_dir)
+    if missing or not list(stamps_dir.glob("PATCH_*")):
+        raise StampsExportError("Not deleting the exported images: candidate files are missing or empty: "
+                                f"{', '.join(missing) or 'no PATCH_* folder'}")
+    freed = 0
+    for subfolder, pattern in EXPORTED_IMAGES:
+        for path in (stamps_dir / subfolder).glob(pattern):
+            freed += path.stat().st_size
+            path.unlink()
+    return freed
 
 
 def remove_old_stamps_results(stamps_dir):
@@ -116,7 +179,8 @@ def run_stamps_prep(config):
     FileNotFoundError
         If the StaMPS tools are not built (scripts/install_stamps_tools.sh).
     StampsExportError
-        If the SNAP export is incomplete.
+        If the SNAP export is incomplete, or (with ``stamps.delete_images_after_prep``)
+        a patch lacks candidate files, in which case the images are kept.
     """
     from sarpyx.snapflow.stamps import run_stamps_prep as sarpyx_stamps_prep
 
@@ -144,3 +208,7 @@ def run_stamps_prep(config):
         env=stamps_environment(),
     )
     logger.info("mt_prep_snap created %s (log: %s)", ", ".join(result["patch_dirs"]), result["log_path"])
+    if prep.delete_images_after_prep:
+        freed_gb = delete_exported_images(config.stamps_dir) / BYTES_PER_GB
+        logger.info("Deleted the exported images, %.1f GB freed (stamps.delete_images_after_prep; "
+                    "running 'prep' again needs the 'snap' step again)", freed_gb)

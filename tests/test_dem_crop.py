@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from snap_stamps.dem_crop import covers, crop_dem, expand_bounds, read_footprint
+from snap_stamps.dem_crop import covers, crop_dem, expand_bounds, read_footprint, union_bounds
 
 DIM_TEMPLATE = """<?xml version="1.0" encoding="ISO-8859-1"?>
 <Dimap_Document name="test.dim">
@@ -39,6 +39,12 @@ def test_read_footprint_without_corners_raises(tmp_path):
     dim_file.write_text(DIM_TEMPLATE.format(last_far=""))
     with pytest.raises(ValueError, match="last_far_lat"):
         read_footprint(dim_file)
+
+
+def test_union_bounds_encloses_all_swaths():
+    iw1, iw2 = (15.30, 47.86, 16.55, 48.35), (16.40, 47.90, 17.70, 48.40)
+    assert union_bounds([iw1, iw2]) == (15.30, 47.86, 17.70, 48.40)
+    assert union_bounds([iw1]) == iw1
 
 
 def test_expand_bounds_and_covers():

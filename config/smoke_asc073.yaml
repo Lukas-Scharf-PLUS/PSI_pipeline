@@ -19,7 +19,7 @@ aoi:
   buffer_m: 500
 
 stack:
-  swath: IW1
+  swaths: [IW1]
   burst_ids: [154935, 154936]         # the AOI lies in 154936 and the overlap with 154935
   polarization: VV
   start_date: "20200101"

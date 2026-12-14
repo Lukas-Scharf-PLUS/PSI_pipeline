@@ -1,0 +1,60 @@
+# Ascending track 73, 2020-2024, the whole of Vienna (bounding box of the city
+# boundary), with the 5 m city DSM. Vienna lies in IW1 and IW2 of track 73, so both
+# swaths are processed and joined by TOPSAR-Merge (4 bursts: 154935/154936 in IW1 and IW2).
+# Try the smoke version first: config/smoke_asc073_whole.yaml (5 dates).
+# Run with:  nohup python -m snap_stamps run config/vienna_asc073_2020_2024_whole.yaml > whole_run.log 2>&1 &
+#
+# Size, about 33 x the central test area (vienna_asc073_2020_2024_dsm5m.yaml):
+# ~18 million pixels per date, ~1.3 million PS expected (EGMS has 9 x as many
+# points here). The exported images (~60 GB) and the pystamps files (~45 GB) do
+# not fit on this machine together, so the images are deleted after the prep step
+# (stamps.delete_images_after_prep). See README "Whole Vienna" for time and storage.
+
+paths:
+  burst_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/bursts
+  orbit_dir: /home/lukas/projects/ADUCAT/my_repos/InSAR_pipeline_new/data/orbits
+  # BEV DSM (5 m) inside Vienna, Copernicus GLO-30 around it, ellipsoid heights.
+  # It covers both swaths (14.8-18.3 E, 47.4-49.1 N).
+  dem_file: /home/lukas/projects/ADUCAT/data/dem/dem_preparation/output/vienna_bevdsm_cop30_ellipsoid_5m.tif
+  dem_vertical_datum: ellipsoid
+  work_dir: runs/vienna_asc073_2020_2024_whole
+
+aoi:
+  # [south, north, west, east]: bounding box of the Vienna city boundary
+  bbox: [48.1162927662246176, 48.3251054142921816, 16.1792116578268050, 16.5896908084970605]
+  buffer_m: 200                       # small margin: the box is already ~30 x 23 km
+
+stack:
+  swaths: [IW1, IW2]                  # IW1 covers the west (~76 % of the box), IW2 the east
+  burst_ids: [154935, 154936]         # used in both swaths: the 4 bursts cover the whole box
+  polarization: VV
+  start_date: "20200101"
+  end_date: "20241231"
+  relative_orbit: 73
+
+snap:
+  parallel_pairs: 2
+  memory: 6G                          # 2 pairs x 6 GB heap fit in the 23 GB of this machine
+  threads: 8
+
+stamps:
+  # 8 x 5 = 40 patches, ~30-40 thousand PS each, like the 4 patches of the central
+  # test area (pystamps step 4 needs memory in proportion to the PS of a patch).
+  range_patches: 8
+  azimuth_patches: 5
+  # The exported images are only read by mt_prep_snap: deleting them afterwards
+  # frees ~60 GB. Running prep again then needs the snap step again.
+  delete_images_after_prep: true
+
+pystamps:
+  parallel_patches: 4
+
+comparison:
+  egms_file: /home/lukas/projects/ADUCAT/data/EGMS/vienna/EGMS_L2A_073_2020_2024.parquet
+  velocity_column: VEL_20200101_20241231
+
+storage:
+  min_free_gb: 30
+  # df cannot see the real limit of this WSL disk (the Windows drive, ~110 GB free on
+  # 2026-12-14), so no step and no SNAP date starts while the run folder holds more than this.
+  max_run_gb: 85
