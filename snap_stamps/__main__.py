@@ -8,6 +8,9 @@ Steps run in this order and can be selected with ``--steps``:
     stamps    pystamps: StaMPS steps 1-8 (no MATLAB)
     export    PS points with velocity and displacement time series -> GeoParquet/CSV
     compare   comparison with EGMS (only if comparison.egms_file is set)
+
+``--resume`` continues an interrupted 'stamps' step: pystamps keeps the results of
+finished steps and patches instead of recomputing them from pystamps.start_step.
 """
 
 import argparse
@@ -45,6 +48,11 @@ def parse_arguments(argv):
         "--steps", nargs="+", choices=list(STEPS), default=list(STEPS),
         help="Steps to run (default: all, in pipeline order).",
     )
+    run_parser.add_argument(
+        "--resume", action="store_true",
+        help="stamps step: keep the pystamps results of an interrupted run and compute only "
+             "the missing steps and patches (default: recompute from pystamps.start_step).",
+    )
     return parser.parse_args(argv)
 
 
@@ -59,11 +67,15 @@ def setup_logging(log_file):
     )
 
 
-def run_step(name, config):
-    """Import and run one pipeline step."""
+def run_step(name, config, resume=False):
+    """Import and run one pipeline step; ``resume`` (``--resume``) is used by the 'stamps' step only."""
     module_name, function_name = STEPS[name]
     module = importlib.import_module(f"{__package__}.{module_name}")
-    getattr(module, function_name)(config)
+    step_function = getattr(module, function_name)
+    if name == "stamps":
+        step_function(config, resume=resume)
+    else:
+        step_function(config)
 
 
 def main(argv=None):
@@ -87,7 +99,7 @@ def main(argv=None):
         logger.info("=== Step: %s ===", name)
         # A run folder that already holds more than storage.max_run_gb stops the run here.
         check_run_size(config.paths.work_dir, config.storage.max_run_gb, f"step '{name}'")
-        run_step(name, config)
+        run_step(name, config, resume=arguments.resume)
         log_storage(config.paths.work_dir, config.log_dir, name)
     logger.info("Finished steps: %s", ", ".join(selected))
     return 0

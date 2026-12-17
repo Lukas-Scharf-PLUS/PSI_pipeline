@@ -5,7 +5,8 @@ import math
 import numpy as np
 import pytest
 
-from snap_stamps.ps_geolocation import corrected_lonlat, dem_error_m, horizontal_shift_m, viewing_geometry
+from snap_stamps.ps_geolocation import (corrected_lonlat, dem_error_m, horizontal_shift_m, look_angle_error,
+                                         viewing_geometry)
 
 WAVELENGTH = 0.05546576
 
@@ -26,6 +27,13 @@ def test_dem_error_sign_and_scale():
     metres_per_unit = WAVELENGTH * 842_000.0 * math.sin(math.radians(35.0)) / (4 * math.pi)
     # Negative K_ps_uw = above the DEM (sign checked against the BEV DSM, see the module).
     assert dem_error_m(np.array([-10.0 / metres_per_unit]), WAVELENGTH, geometry)[0] == pytest.approx(10.0)
+
+
+def test_look_angle_error_is_the_inverse_of_dem_error():
+    geometry = viewing_geometry(842_000.0, math.radians(35.0), 349.8)
+    heights = np.array([-3.0, 0.0, 12.5])
+    np.testing.assert_allclose(dem_error_m(look_angle_error(heights, WAVELENGTH, geometry), WAVELENGTH, geometry),
+                               heights)
 
 
 def test_corrected_lonlat_moves_along_the_look_direction():

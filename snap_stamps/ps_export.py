@@ -35,6 +35,12 @@ They should agree closely.
 ``height_dem_m`` is the DEM height of the pixel as SNAP exported it, above the
 WGS84 ellipsoid (with ``paths.dem_vertical_datum`` set correctly: SNAP converts
 geoid heights with EGM96 and leaves ellipsoidal DEMs as they are).
+
+With ``pystamps.merge_parts`` > 1 the results of the parts are aligned and joined
+first (stamps_parts.py); everything else is the same as for one dataset.
+
+Memory: the phase is kept as float32 (one copy of PS x dates per step), so about
+a million PS x 208 dates need a few GB instead of ~15 GB.
 """
 
 import datetime
@@ -46,6 +52,7 @@ import numpy as np
 
 from .atmosphere_filter import estimate_scn
 from .ps_geolocation import corrected_lonlat, dem_error_m, viewing_geometry
+from .stamps_parts import join_part_results, part_folder, read_plan
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +72,7 @@ def read_mat(path):
     return pystamps_read_mat(path)
 
 
-def as_ps_matrix(values, n_ps, name):
+def as_ps_matrix(values, n_ps, name, dtype=np.float64):
     """Return ``values`` as float array with one row per PS (transposes if stored the other way).
 
     Raises
@@ -73,7 +80,7 @@ def as_ps_matrix(values, n_ps, name):
     ValueError
         If neither axis has ``n_ps`` entries.
     """
-    array = np.asarray(values, dtype=np.float64)
+    array = np.asarray(values, dtype=dtype)
     if array.ndim == 1:
         array = array.reshape(-1, 1)
     if array.shape[0] == n_ps:
@@ -153,7 +160,11 @@ def phase_to_mm(phase, wavelength):
 
 
 def load_ps_results(stamps_dir):
-    """Read the pystamps results needed for the export and return them as a dict of arrays."""
+    """Read the pystamps results needed for the export and return them as a dict of arrays.
+
+    ``phase`` (float32, PS x dates) is the unwrapped phase minus the phase of the
+    look-angle (DEM) error, StaMPS' "d" ("u-d" in ``ps_plot``).
+    """
     stamps_dir = Path(stamps_dir)
     ps = read_mat(stamps_dir / "ps2.mat")
     n_ps = int(np.asarray(ps["n_ps"]).reshape(-1)[0])
@@ -167,8 +178,9 @@ def load_ps_results(stamps_dir):
         "xy": xy,
         "days": days,
         "master_ix": int(np.asarray(ps["master_ix"]).reshape(-1)[0]),  # 1-based, MATLAB style
-        "ph_uw": as_ps_matrix(read_mat(stamps_dir / "phuw2.mat")["ph_uw"], n_ps, "phuw2.ph_uw"),
-        "ph_scla": as_ps_matrix(read_mat(stamps_dir / "scla2.mat")["ph_scla"], n_ps, "scla2.ph_scla"),
+        "ij": as_ps_matrix(ps["ij"], n_ps, "ps2.ij"),  # number, azimuth line, range sample
+        "phase": (as_ps_matrix(read_mat(stamps_dir / "phuw2.mat")["ph_uw"], n_ps, "phuw2.ph_uw", np.float32)
+                  - as_ps_matrix(read_mat(stamps_dir / "scla2.mat")["ph_scla"], n_ps, "scla2.ph_scla", np.float32)),
         "mean_v": as_ps_matrix(read_mat(stamps_dir / "mean_v.mat")["m"], n_ps, "mean_v.m"),
         "coherence": as_ps_matrix(read_mat(stamps_dir / "pm2.mat")["coh_ps"], n_ps, "pm2.coh_ps")[:, 0],
         # Look-angle (DEM) error of step 7, rad per m of baseline (see ps_geolocation.py).
@@ -211,7 +223,7 @@ def build_point_table(results, atmosphere_filter=True):
     """
     import pandas as pd
 
-    phase = results["ph_uw"] - results["ph_scla"]  # "d": DEM error removed
+    phase = results["phase"]  # "d": DEM error removed
     displacement = displacement_mm(phase, results)  # "v-do"
     atmosphere_rms = None
     if atmosphere_filter:
@@ -248,7 +260,7 @@ def build_point_table(results, atmosphere_filter=True):
     if atmosphere_rms is not None:
         columns["atmosphere_rms_mm"] = atmosphere_rms
     table = pd.DataFrame(columns)
-    date_columns = pd.DataFrame(displacement.astype(np.float32),
+    date_columns = pd.DataFrame(displacement.astype(np.float32, copy=False),
                                 columns=[date.strftime("%Y%m%d") for date in dates])
     return pd.concat([table, date_columns], axis=1)
 
@@ -265,9 +277,31 @@ def write_points(table, path):
     return path
 
 
+def load_results(config):
+    """Return the pystamps results of the run: of the StaMPS folder, or of its parts joined.
+
+    Raises
+    ------
+    FileNotFoundError
+        If ``pystamps.merge_parts`` > 1 but the stamps step has not made the parts.
+    ValueError
+        If the parts on disk do not match ``pystamps.merge_parts``.
+    """
+    if config.pystamps.merge_parts == 1:
+        return load_ps_results(config.stamps_dir)
+    plan = read_plan(config.stamps_dir)
+    if plan is None:
+        raise FileNotFoundError(f"No parts in {config.stamps_dir} (pystamps.merge_parts is "
+                                f"{config.pystamps.merge_parts}): run the 'stamps' step first")
+    if len(plan) != config.pystamps.merge_parts:
+        raise ValueError(f"The stamps step made {len(plan)} parts, but pystamps.merge_parts is "
+                         f"{config.pystamps.merge_parts}: run the 'stamps' step again")
+    return join_part_results([load_ps_results(part_folder(config.stamps_dir, part)) for part in plan], plan)
+
+
 def run_export(config):
     """Pipeline step 'export': write ``results/ps_points.parquet`` from the pystamps results."""
-    results = load_ps_results(config.stamps_dir)
+    results = load_results(config)
     table = build_point_table(results, atmosphere_filter=config.export.atmosphere_filter)
     path = write_points(table, config.results_dir / POINTS_FILE_NAME)
     difference = (table["velocity_mm_yr"] - table["velocity_fit_mm_yr"]).abs()

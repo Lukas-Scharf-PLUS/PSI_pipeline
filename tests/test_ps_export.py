@@ -44,7 +44,7 @@ def synthetic_results(ph_uw, days, master_ix, xy, k_ps_uw=None, rate=None):
     return {
         "n_ps": n_ps, "lonlat": np.column_stack((16.35 + xy[:, 0] / 74_000, 48.2 + xy[:, 1] / 111_000)),
         "xy": xy, "days": days.astype(float), "master_ix": master_ix,
-        "ph_uw": ph_uw, "ph_scla": np.zeros_like(ph_uw),
+        "phase": ph_uw,  # unwrapped phase minus the DEM-error phase (zero here)
         "mean_v": np.column_stack((np.zeros(n_ps), np.zeros(n_ps) if rate is None else rate)),
         "coherence": np.ones(n_ps), "height": rng.uniform(200, 230, n_ps), "wavelength": WAVELENGTH,
         "k_ps_uw": np.zeros(n_ps) if k_ps_uw is None else k_ps_uw,
@@ -119,3 +119,17 @@ def test_build_point_table_atmosphere_filter_removes_smooth_random_noise():
     assert (filtered["atmosphere_rms_mm"] > 0).all()
     reference_column = datenum_to_date(days[master_ix - 1]).strftime("%Y%m%d")
     assert (filtered[reference_column] == 0).all()
+
+
+def test_load_results_needs_the_parts_of_the_stamps_step(tmp_path):
+    from types import SimpleNamespace
+
+    from snap_stamps.ps_export import load_results
+
+    config = SimpleNamespace(stamps_dir=tmp_path, pystamps=SimpleNamespace(merge_parts=2))
+    with pytest.raises(FileNotFoundError):
+        load_results(config)
+    (tmp_path / "parts").mkdir()
+    (tmp_path / "parts" / "parts.json").write_text('[{"name": "part_1", "patches": [], "range": [1, 2]}]')
+    with pytest.raises(ValueError):  # 1 part on disk, 2 in the config
+        load_results(config)

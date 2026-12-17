@@ -66,13 +66,22 @@ def viewing_geometry(mean_range_m, mean_incidence_rad, heading_deg):
     return ViewingGeometry(float(mean_range_m), float(mean_incidence_rad), look_azimuth)
 
 
+def _metres_per_look_angle_unit(wavelength_m, geometry):
+    """Height difference (m) per unit of StaMPS' look-angle error (rad per m of baseline), without the sign."""
+    return wavelength_m * geometry.slant_range_m * math.sin(geometry.incidence_rad) / (4 * math.pi)
+
+
 def dem_error_m(look_angle_error, wavelength_m, geometry):
     """Convert StaMPS' look-angle error (rad per m of baseline) to a height difference in metres.
 
     Positive = the scatterer is above the DEM.
     """
-    metres_per_unit = wavelength_m * geometry.slant_range_m * math.sin(geometry.incidence_rad) / (4 * math.pi)
-    return -np.asarray(look_angle_error, dtype=float) * metres_per_unit
+    return -np.asarray(look_angle_error, dtype=float) * _metres_per_look_angle_unit(wavelength_m, geometry)
+
+
+def look_angle_error(height_error_m, wavelength_m, geometry):
+    """Inverse of :func:`dem_error_m`: the look-angle error (rad per m of baseline) of a height difference."""
+    return -np.asarray(height_error_m, dtype=float) / _metres_per_look_angle_unit(wavelength_m, geometry)
 
 
 def horizontal_shift_m(height_error_m, geometry):

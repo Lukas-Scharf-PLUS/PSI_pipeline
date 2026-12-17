@@ -28,7 +28,8 @@ Differences to ``ps_scn_filt.m``, on purpose:
   ``scn_kriging_flag`` are not supported (the config refuses them); the
   export removes a plane from every interferogram anyway.
 
-NaN phases are set to 0 first, as in StaMPS.
+NaN phases are set to 0 first, as in StaMPS. The phase keeps its float type
+(float32 in the export, to save memory).
 
 Side effect: deformation that is both short-lived compared with the time
 window (e.g. a seasonal cycle) and smooth over several hundred metres is
@@ -64,7 +65,7 @@ def temporal_weights(days, reference_index, time_window_days):
 
 def temporal_high_pass(phase, days, reference_index, time_window_days):
     """Return ``phase`` (PS x dates) minus its Gaussian low-pass in time."""
-    weights = temporal_weights(days, reference_index, time_window_days)
+    weights = temporal_weights(days, reference_index, time_window_days).astype(phase.dtype)
     return phase - phase @ weights.T
 
 
@@ -89,7 +90,7 @@ def spatial_low_pass(values, xy_m, sigma_m):
 
     # Every PS contributes to its own cell, so the smoothed count there is never zero.
     smoothed_counts = smooth(np.ones(len(xy_m)))[row, column]
-    result = np.empty(values.shape, dtype=float)
+    result = np.empty(values.shape, dtype=values.dtype)
     for index in range(values.shape[1]):
         result[:, index] = smooth(values[:, index])[row, column] / smoothed_counts
     return result
@@ -118,7 +119,9 @@ def estimate_scn(phase, days, reference_index, xy_m, wavelength_m, time_window_d
     array (PS x dates)
         The SCN in the unit of ``phase``; subtract it from the phase.
     """
-    phase = np.nan_to_num(np.asarray(phase, dtype=float))
+    phase = np.asarray(phase)
+    # One copy, as float32 or float64 like the input (the caller's array is not changed).
+    phase = np.nan_to_num(phase.astype(np.result_type(phase.dtype, np.float32), copy=True), copy=False)
     high_pass = temporal_high_pass(phase, days, reference_index, time_window_days)
     scn = spatial_low_pass(high_pass, np.asarray(xy_m, dtype=float), wavelength_m)
     scn[:, reference_index] = 0.0

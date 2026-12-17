@@ -49,3 +49,16 @@ def test_estimate_scn_ignores_nan_like_stamps():
     phase = np.ones((len(xy), len(days)))
     phase[0, 2] = np.nan
     assert np.isfinite(estimate_scn(phase, days, 0, xy, 100.0, 365.0)).all()
+
+
+def test_estimate_scn_keeps_float32_and_does_not_change_its_input():
+    rng = np.random.default_rng(2)
+    xy = rng.uniform(0, 1000, (200, 2))
+    days = np.arange(0, 240, 12.0)
+    phase = rng.normal(0, 1, (200, len(days))).astype(np.float32)
+    phase[0, 1] = np.nan
+    scn = estimate_scn(phase, days, 4, xy, 100.0, 365.0)
+    assert scn.dtype == np.float32
+    assert np.isnan(phase[0, 1])  # the export's phase is not modified
+    reference = estimate_scn(phase.astype(np.float64), days, 4, xy, 100.0, 365.0)
+    np.testing.assert_allclose(scn, reference, atol=1e-4)

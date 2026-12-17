@@ -67,6 +67,10 @@ pystamps:
                                       # split between the patches that run at the same time).
                                       # A step that needs more stops with an error instead of
                                       # exhausting the machine (on WSL that crashes Linux).
+  merge_parts: 1                      # steps 5-8 in this many parts along range (1 = one dataset).
+                                      # The merge of step 5 needs about 25 kB of memory per PS (with
+                                      # 208 dates): use more parts if the PS of the AOI do not fit
+                                      # (whole Vienna, ~1 million PS on 23 GB: 4)
 
 export:
   atmosphere_filter: true             # remove the atmosphere from the time series like StaMPS step 8

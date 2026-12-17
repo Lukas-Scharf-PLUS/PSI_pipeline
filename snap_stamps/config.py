@@ -124,6 +124,10 @@ class PystampsConfig:
     # that needs more stops with an error instead of exhausting the machine (on WSL that
     # crashes the whole Linux VM). None = 75 % of the RAM.
     memory_limit_gb: float | None = None
+    # Steps 5-8 (merge of the patches and everything after it) in this many parts along
+    # range, each with a share of the PS; the export aligns and joins them
+    # (stamps_parts.py). 1 = one dataset. More parts need less memory.
+    merge_parts: int = 1
 
 
 @dataclass
@@ -274,6 +278,8 @@ def _validate(config):
         raise ConfigError("pystamps.cpu_workers must be 0 (all CPUs) or a positive number")
     if config.pystamps.memory_limit_gb is not None and config.pystamps.memory_limit_gb <= 0:
         raise ConfigError("pystamps.memory_limit_gb must be positive (or left out for 75 % of the RAM)")
+    if config.pystamps.merge_parts < 1:
+        raise ConfigError("pystamps.merge_parts must be at least 1 (1 = one dataset)")
     unknown = sorted(set(config.stamps.parameters) - set(STAMPS_PS_DEFAULTS) - {"lambda", "heading"})
     if unknown:
         raise ConfigError(f"Unknown StaMPS parameter(s) in stamps.parameters: {', '.join(unknown)}")

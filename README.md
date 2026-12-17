@@ -70,6 +70,9 @@ python -m snap_stamps run config/vienna_asc073_2020_2024_dsm5m.yaml   # same wit
 # whole Vienna (IW1 + IW2): first the 5-date smoke test, then the 5 years (about a day, see "Whole Vienna")
 python -m snap_stamps run config/smoke_asc073_whole.yaml --steps snap prep stamps export
 nohup python -m snap_stamps run config/vienna_asc073_2020_2024_whole.yaml > whole_run.log 2>&1 &
+
+# continue a 'stamps' step that stopped (e.g. at the memory limit), keeping the finished patches
+python -m snap_stamps run config/vienna_asc073_2020_2024_whole.yaml --steps stamps export compare --resume
 ```
 
 Steps (in this order; `--steps` selects some of them):
@@ -91,6 +94,12 @@ The `stamps` step works like StaMPS' `stamps(start, end)`: steps from
 would skip a step whose output file exists). To try other StaMPS parameters, e.g.
 for the unwrapping, change `stamps.parameters`, set `pystamps.start_step: 6` and
 run `--steps stamps export compare`; the candidate selection (`prep`) is kept.
+With `--resume` nothing is deleted: pystamps keeps the results of finished steps and
+patches and computes only what is missing, e.g. after a step stopped at the memory
+limit. The StaMPS parameters of the finished steps must not change in between (a
+parameter of a step that has not run yet, e.g. an unwrapping parameter while step 6
+is still to come, may). In step 3 the memory limit is then shared only by the
+patches that are left.
 
 ### Looking at the results in the InSAR viewer
 
@@ -139,7 +148,11 @@ One YAML file per run. `config/example.yaml` documents every option. Main sectio
 - `pystamps`: step range (steps from `start_step` on are recomputed), `native` (Rust) or
   `python` kernels, kernel threads (`cpu_workers`), patches at the same time in step 3
   (`parallel_patches`) and a memory limit (`memory_limit_gb`, default 75 % of the RAM;
-  a step that needs more stops with an error).
+  a step that needs more stops with an error). `merge_parts` (default 1 = one dataset)
+  runs steps 5–8 in that many parts along range when all PS together need too much
+  memory (see "How it works", step 4); the whole-Vienna config uses 4, with
+  `stamps.parameters.unwrap_gold_n_win: 16` because its one-column parts are too
+  narrow for the default unwrapping filter window.
 - `export`: `atmosphere_filter` (default on) removes the atmosphere from the time series
   like StaMPS' step 8; its settings are `scn_wavelength` (100 m) and `scn_time_win`
   (365 days) in `stamps.parameters`. Switching it off and running `--steps export`
@@ -194,6 +207,7 @@ SNAP-StaMPS/
 │   ├── stamps_parameters.py      StaMPS default parameters -> parms.mat (replaces MATLAB)
 │   ├── stamps_prep.py            step 'prep' (mt_prep_snap via sarpyx, optional deletion of the images)
 │   ├── pystamps_step.py          step 'stamps' (parms.mat, pystamps steps 1-8)
+│   ├── stamps_parts.py           steps 5-8 in parts along range (pystamps.merge_parts) and joining them
 │   ├── ps_export.py              step 'export' (GeoParquet points)
 │   ├── ps_geolocation.py         height and position of each PS from StaMPS' DEM error
 │   ├── atmosphere_filter.py      StaMPS step 8 (atmosphere filter), which pystamps lacks
@@ -285,6 +299,32 @@ CDSE burst zips ─► phidown merge ─► SNAP (via sarpyx) ─► StaMPS expo
    The StaMPS parameters are StaMPS' own defaults plus the overrides in
    `stamps.parameters`, written to `parms.mat` by `stamps_parameters.py` at the
    start of the `stamps` step (StaMPS would call MATLAB for that).
+   **In parts** (`pystamps.merge_parts` > 1, `stamps_parts.py`): steps 5–8 work on
+   all PS together, and pystamps' merge needs about 35 kB per PS candidate (known
+   issue 13).
+   For a large AOI, steps 1–4 still run on the whole StaMPS folder, but steps 5–8
+   run once per part: the patch columns are grouped into contiguous parts along
+   range with about equal numbers of candidates. Each part is a StaMPS folder of its
+   own (`stamps/parts/part_<k>`, links to its patches, own `patch.list` and results;
+   the plan is in `stamps/parts/parts.json`). Neighbouring patches overlap by 50
+   pixels, and pystamps keeps a PS of the overlap if no other patch of the dataset
+   has it, so neighbouring parts share a strip of identical pixels. The export
+   aligns every part to the parts before it on these shared PS (median difference:
+   one offset per date for the phase, one for the DEM error, one for the velocity),
+   keeps every shared pixel once (from the part whose own range contains it) and
+   then processes the joined phase like one dataset. The export logs the offsets
+   and the remaining difference per part.
+   *Width:* step 6 resamples a part on a grid of `unwrap_grid_size` (200 m) cells
+   and filters it with a window of `unwrap_gold_n_win` cells (StaMPS default 32);
+   pystamps, like StaMPS, stops if the part has fewer cells across. Before any step
+   runs, the `stamps` step estimates every part's grid from the candidates' lon/lat
+   (turned to the satellite track, as pystamps does) and stops with a message if a
+   part is too narrow, so a run cannot stop after half of the parts. One range column
+   of the whole-Vienna run is ~4.9 km (24 cells), hence `unwrap_gold_n_win: 16` there.
+   *Tested* on 10 patches of the whole-Vienna run (2026-12-17): 2 parts against one
+   dataset gave the same 55,017 PS; velocities differed by 0.06 mm/yr RMS, the time
+   series by 0.16 mm per PS (median; 95 % below 1.9 mm). The window of 16 instead of
+   32 changed the one-dataset velocities by 0.06 mm/yr RMS.
 5. **Export.** StaMPS' "v-dso" product: unwrapped phase minus DEM-error phase,
    minus the atmosphere of StaMPS' step 8 (`atmosphere_filter.py`; pystamps does
    not run it, known issue 5), minus a plane per interferogram, referenced to the
@@ -390,6 +430,28 @@ Ready-to-paste issue texts, and the repository each one belongs to, are in
     at a time (the kernels still use all threads). Every start gets a memory limit
     (`pystamps.memory_limit_gb`, split between the patches running at once), so a
     step that is too large stops with an error instead of crashing the machine.
+    Equal patches do not mean equal PS counts: in the whole-Vienna run the 40 patches
+    hold 1.3–148 thousand candidates (dense city centre), and step 3 of the largest
+    patch did not fit in its share of 4.3 GB (4 patches at once). `--resume` then
+    computes only that patch, with the whole limit. With all 16 kernel threads, step
+    4 of a 75k-PS patch went over 17.4 GB; on synthetic data the kernel needs about
+    7.8 + 1.6 × threads arrays of edges × interferograms × 8 bytes, so
+    `pystamps.cpu_workers: 4` lets even the 148k-PS patch fit (4.7 min).
+13. **pystamps 0.1.2 – the merge of step 5 keeps about three copies of all patch
+    data.** `stage5_merge_and_ifgstd` holds all loaded patches, the selected rows of
+    every patch and the joined arrays at the same time (plus complex128 temporaries).
+    Measured on 10 patches of the whole-Vienna run with 208 dates: 2.7 GB for 69
+    thousand candidates, about 35 kB per candidate, more than steps 6–8 need (at most
+    1.5 GB). For the 1.05 million candidates of the whole of Vienna (8.1 GB of
+    per-patch files) that is far more than the 17.4 GB limit, where the merge stopped. *Workaround:* `pystamps.merge_parts` runs steps 5–8 in parts along range
+    and the export joins them (see "How it works", step 4).
+14. **pystamps 0.1.2 – a failing merged step is reported as "not yet fully
+    ported".** Every error of steps 5–8 on the merged dataset, also a check of the
+    input such as "Minimum resampled grid dimension (23) is smaller than prefilter
+    window (32)" in step 6, is reported as "merged execution is not yet fully
+    ported", and steps 7 and 8 then fail with the same message. The real cause is the
+    text after "Expected output: …". *Workaround:* the check of the part widths
+    (see "How it works", step 4) stops before pystamps runs.
 
 Not a tool issue, but good to know: Python 3.14 starts worker processes with
 "forkserver" by default, which needs a Unix socket; some sandboxes forbid that.
@@ -503,6 +565,41 @@ all steps ran, with no gap in the PS density along the IW1/IW2 seam.
 | `stamps` | ~4–8 h (~1.3 million PS expected, 9 × the central area: EGMS has 9 × as many points in the box) | ~50 GB (pystamps files grow with the PS) |
 | `export`, `compare` | minutes | ~50 GB |
 | **Total** | **~17–21 h** | **peak ~65 GB**, limited by `storage.max_run_gb: 85` |
+
+**First full run** (started 2026-12-14 11:36):
+
+| | Measured |
+| --- | --- |
+| `snap` | 11 h 37 min for 207 dates (3.4 min per date, 2 in parallel); run folder 57.6 GB afterwards |
+| `prep` | 13 min, 40 patches, 1.05 million candidates; deleting the images freed 56.3 GB (run folder 3.1 GB) |
+| pystamps steps 1–2 | 1 h 27 min |
+| pystamps step 3 | stopped after 2 h 06 min: 39 of 40 patches done (99.6 % of their candidates kept); PATCH_18 (148,095 candidates, city centre) needed more than its 4.3 GB share. Continued with `--resume`: PATCH_18 alone took 79 min (147,900 PS kept) |
+| pystamps step 4 | stopped after 4 min: PATCH_1–11 done, PATCH_12 (75,240 PS) needed more than 17.4 GB with all 16 kernel threads. Continued with `--resume` and `pystamps.cpu_workers: 4`: 28 min for all patches, PATCH_18 4.7 min; 1.04 million PS kept (with the patch overlaps) |
+| pystamps step 5 | the merge of all patches stopped at the 17.4 GB limit (known issue 13). Continued with `--resume`, `pystamps.merge_parts: 4` (parts of at most 325 thousand candidates, ~12 GB expected) and `stamps.parameters.unwrap_gold_n_win: 16` (two parts are one column wide, 24 cells of 200 m; see "How it works", step 4) |
+| pystamps steps 5–8 in 4 parts | 4.5 min in total (47–84 s per part); 256,239 + 252,432 + 163,061 + 162,726 PS; machine peak ~13 of 23 GB |
+| `export` | 2 min 15 s, peak ~10 GB; the parts were aligned on 12,928–19,182 shared PS each (velocity offsets −0.14 to +0.01 mm/yr, remaining difference 0.8–1.9 mm per PS) and joined to **784,378 PS**; velocity median 0.00 mm/yr (IQR −0.34 … 0.32); height above the DEM median 0.5 m (1–99 %: −16 … 19 m), position shift median 6 m; the atmosphere filter removed a median of 3.1 mm per point |
+| `compare` | 3 s; see the table below |
+
+Run folder after all steps: 30.8 GB (`stamps/` with the part results).
+
+EGMS comparison (EGMS L2A 073 2020–2024, 40 m cells inside the AOI, after removing the
+offset between the two reference points):
+
+| Cells used | N | RMSE | NMAD | r | within ±2 mm/yr |
+| --- | --- | --- | --- | --- | --- |
+| all common cells | 123 494 | 0.54 mm/yr | 0.34 mm/yr | 0.58 | 99 % |
+| ≥ 2 points of each dataset | 100 753 | 0.46 mm/yr | 0.31 mm/yr | 0.65 | 99.5 % |
+| ≥ 5 points of each dataset | 56 466 | 0.36 mm/yr | 0.26 mm/yr | 0.75 | 99.7 % |
+| ≥ 10 points of each dataset | 19 917 | 0.30 mm/yr | 0.23 mm/yr | 0.81 | 99.8 % |
+
+The RMSE is lower than in the central area (0.54 against 0.78 mm/yr), but r is lower
+too: most of the city is stable, so the velocities vary little, and r depends on that
+spread. Inside the AOI we have 693,439 PS, EGMS has 1,446,002.
+No steps at the part boundaries: ours − EGMS, in 500 m strips across the satellite track,
+changes by at most 0.02 mm/yr from the last strip of one part to the first strip of the
+next (e.g. −0.180 / −0.165 mm/yr at the part_2 | part_3 boundary). Across the whole city
+ours − EGMS changes smoothly by a few tenths of a mm/yr, inside the parts as well: a
+large-scale difference to EGMS, not an effect of the parts.
 
 Without deleting the images the run folder would need ~105 GB, more than this
 machine has. The memory of pystamps' steps 5–8 grows with the PS of all patches

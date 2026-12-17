@@ -28,6 +28,8 @@ the first version of our workaround, so each has an optional follow-up comment b
 | Y2 | [ESA-PhiLab/pystamps → Issues](https://github.com/ESA-PhiLab/pystamps/issues/new) | bug / docs | step 8 does not filter the atmosphere (no `scn2.mat`) | high | K5 | – |
 | Y3 | [ESA-PhiLab/pystamps → Issues](https://github.com/ESA-PhiLab/pystamps/issues/new) | feature | cache folder fixed to `~/.cache/pystamps` | low | K10 | – |
 | Y4 | [ESA-PhiLab/pystamps → Issues](https://github.com/ESA-PhiLab/pystamps/issues/new) | performance | step 4 memory, all patches at once | medium | K12 | – |
+| Y5 | [ESA-PhiLab/pystamps → Issues](https://github.com/ESA-PhiLab/pystamps/issues/new) | performance | step 5 merge keeps ~3 copies of all patch data | medium | K13 | – |
+| Y6 | [ESA-PhiLab/pystamps → Issues](https://github.com/ESA-PhiLab/pystamps/issues/new) | usability | merged step errors reported as "not yet fully ported" | low | K14 | – |
 | M1 | [senbox-org/microwave-toolbox → Issues](https://github.com/senbox-org/microwave-toolbox/issues/new) (SNAP) | bug | StampsExport `.par`: rounded spacings, near = centre = far range | medium | K11 | – |
 | M2 | [senbox-org/microwave-toolbox → Issues](https://github.com/senbox-org/microwave-toolbox/issues/new) (SNAP) | bug | Back-Geocoding and TopoPhaseRemoval always add EGM96 to an external DEM | high | K8 | – |
 | T1 | [dbekaert/StaMPS → Issues](https://github.com/dbekaert/StaMPS/issues/new) **+ pull request** | bug | byte swap removed by modern GCC (`int` functions without `return`) | high | K9 | – |
@@ -469,6 +471,85 @@ per patch, little memory, the slowest step) run one patch at a time too.
 once, the other steps with `cpu_workers = 1`. Each start gets an address-space limit
 (`RLIMIT_AS`), so a step that needs too much memory fails with an error instead of
 crashing the machine. Step 4 then needs about 1 minute per patch.
+
+**Measured later (2026-12-17)**: on synthetic data the native `stage4_edge_stats` kernel
+needs about 7.8 + 1.6 × threads arrays of `n_edges × n_ifg × 8 B` (1, 2 and 4 threads
+measured). With all 16 threads a patch of 75,000 PS (225,000 edges) went over a 17.4 GB
+limit; with `PYTHON_CPU_COUNT=4` a patch of 148,000 PS fitted (about 4.7 min).
+````
+
+### Y5 · Title: `Step 5 (merge of the patches) keeps about three copies of all patch data in memory`
+
+````markdown
+**Environment**
+- pystamps-insar 0.1.2 (PyPI), native kernels
+- 16 cores, 23 GB RAM (WSL2)
+
+**What happens**
+
+Single-reference PS dataset, 208 dates, 40 patches with about 1.04 million PS after
+step 4 (the whole of Vienna). The per-patch step-5 files add up to 8.1 GB. The merge
+(`stage5_merge_and_ifgstd`) stopped at a 17.4 GB address-space limit:
+`Unable to allocate 1.40 GiB for an array with shape (904772, 208) and data type complex64`.
+
+As far as we can see, `stage5_merge_and_ifgstd` holds at the same time
+- all patch bundles (`_load_stage5_patch_bundle` for every patch, kept in `bundles`),
+- the selected rows of every patch (`ph_chunks`, `rc_chunks`, ... via `[keep_patch]`, copies),
+- the concatenated arrays (`_concat_rows`), and later the selections of
+  `_apply_selector_all`,
+
+so about three copies of all patch data, plus complex128 temporaries for `ifg_std`.
+Measured on 10 of the patches (69,000 candidates, 208 dates): 2.7 GB peak resident
+memory in step 5, against at most 1.5 GB in each of steps 6, 7 and 8, i.e. about
+35 kB per candidate.
+
+**Suggestions**
+
+1. Free each bundle after its rows have been taken (e.g. load, select and append patch
+   by patch, and drop the bundle), and the chunk lists after the concatenation.
+2. Preallocate the merged arrays once the number of kept PS per patch is known, and
+   fill them patch by patch instead of keeping chunk lists.
+3. Compute `ifg_std` in chunks of PS.
+
+**Workaround we use**
+
+The merged steps 5–8 run in 4 parts along range, each part a StaMPS folder with links
+to a group of patch columns (325,000 candidates at most). The 50-pixel patch overlap
+gives the neighbouring parts shared PS, and our export aligns the parts on them (one
+offset per date, one for the DEM error, one for the velocity) and joins them. Parts of
+one patch column (~4.9 km) need `unwrap_gold_n_win: 16` in step 6.
+````
+
+---
+
+### Y6 · Title: `Errors of the merged steps 5-8 are reported as "merged execution is not yet fully ported"`
+
+````markdown
+**Environment**
+- pystamps-insar 0.1.2 (PyPI)
+
+**What happens**
+
+A PS dataset of one patch column (~4.9 km wide) fails in step 6 because the unwrapping
+grid (200 m cells) is narrower than the prefilter window, like in StaMPS. pystamps reports:
+
+```
+Stage 6 (Unwrap phase) merged execution is not yet fully ported. Expected output: phuw2.mat.
+Minimum resampled grid dimension (23) is smaller than prefilter window (32)
+```
+
+and steps 7 and 8 then fail with the same text ("Stage 7 (Calculate SCLA) merged
+execution is not yet fully ported. ... Minimum resampled grid dimension (23) ...").
+`pipeline/stages.py` turns every `PortedStageError` of a merged stage into this message,
+also errors that are checks of the input or the parameters.
+
+**Suggestions**
+
+1. Keep "not yet fully ported" for the missing implementations ("No ported merged
+   implementation for stage N") and report other errors as they are, e.g. with a hint
+   to `unwrap_grid_size` / `unwrap_gold_n_win` for this check.
+2. Do not run the later steps after a failed step (or say that they were skipped because
+   of it).
 ````
 
 ---

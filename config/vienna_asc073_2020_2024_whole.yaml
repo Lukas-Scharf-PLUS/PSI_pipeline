@@ -38,16 +38,37 @@ snap:
   threads: 8
 
 stamps:
-  # 8 x 5 = 40 patches, ~30-40 thousand PS each, like the 4 patches of the central
-  # test area (pystamps step 4 needs memory in proportion to the PS of a patch).
+  # 8 x 5 = 40 patches (pystamps step 4 needs memory in proportion to the PS of a
+  # patch). The PS density is very uneven: the first run had 1.3-148 thousand
+  # candidates per patch (26 thousand on average), the most in the city centre.
+  # TODO: for the next full run (prep must be redone anyway) use more patches, e.g.
+  # 12 x 8, so that the city-centre patches stay below ~60 thousand PS. A range
+  # column is then only ~3.3 km wide (16 cells of 200 m, see unwrap_gold_n_win):
+  # the stamps step checks this for every part before it starts.
   range_patches: 8
   azimuth_patches: 5
   # The exported images are only read by mt_prep_snap: deleting them afterwards
   # frees ~60 GB. Running prep again then needs the snap step again.
   delete_images_after_prep: true
+  parameters:
+    # Step 6 filters the unwrapping grid (unwrap_grid_size, default 200 m) with a
+    # window of this many cells and stops if a part has fewer cells across: one
+    # range column (one of the pystamps.merge_parts) is ~4.9 km = 24 cells, too few
+    # for the StaMPS default of 32. 16 cells = a 3.2 km window. Test on 55 thousand
+    # PS (2026-12-17): velocities differ from the default by 0.06 mm/yr RMS.
+    unwrap_gold_n_win: 16
 
 pystamps:
   parallel_patches: 4
+  # Kernel threads. Step 4 (weeding) keeps buffers of edges x interferograms per
+  # thread: with all 16 threads a city-centre patch of 75 thousand PS needed more
+  # than the 17.4 GB memory limit (first run, 2026-12-17).
+  cpu_workers: 4
+  # Steps 5-8 need ~35 kB per PS candidate (the merge of step 5 is the peak;
+  # measured 2026-12-17): far more than the memory for the ~1 million candidates of
+  # the city. In 4 parts along range (at most 325 thousand candidates, ~12 GB) it
+  # fits; the export aligns the parts on their shared overlap PS and joins them.
+  merge_parts: 4
 
 comparison:
   egms_file: /home/lukas/projects/ADUCAT/data/EGMS/vienna/EGMS_L2A_073_2020_2024.parquet
