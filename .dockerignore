@@ -1,0 +1,11 @@
+# Files the Docker build does not need (they would only enlarge the build context).
+.git
+.github
+.claude
+runs/
+third_party/
+.conda_env/
+**/__pycache__
+*.pyc
+.pytest_cache/
+*.log

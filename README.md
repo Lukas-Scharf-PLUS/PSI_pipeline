@@ -56,8 +56,64 @@ Notes:
   and `CDSE_PASSWORD` (Copernicus Data Space account).
 - Internet: the EGM96 geoid grid of SNAP (`ww15mgh_b.zip`, 2.6 MB) is downloaded from
   `step.esa.int` on the first run into `<work_dir>/snap/snap_userdir/auxdata/dem/egm96/`
-  (by the pipeline for an ellipsoidal DEM, otherwise by SNAP).
-  On a machine without internet, copy the file there before the SNAP step.
+  (by the pipeline, for every DEM: SNAP adds EGM96 to every external DEM). If the
+  environment variable `SNAP_STAMPS_EGM96_GRID` names a local copy of the file, it is
+  copied from there instead (the Docker image does this). On a machine without internet,
+  set that variable or copy the file there before the SNAP step.
+
+### Docker image
+
+The image `ghcr.io/lukas-scharf-plus/psi_pipeline` contains all three parts: SNAP 14.0.0 in
+`/opt/esa-snap` (so `snap.gpt: /opt/esa-snap/bin/gpt` in a config), the conda environment,
+the StaMPS tools in `/app/third_party/StaMPS` and this code in `/app`. GitHub builds it on
+every push to `main` (`.github/workflows/docker-image.yml`) and tags it `latest`, `main`
+and `sha-<commit>`; a git tag `v<version>` gives the tag `<version>`. The unit tests run
+during the build, so an image whose tests fail is never pushed. A pull request is only
+built and tested. The ADUCAT_argo repository runs the image on the cloud cluster
+(`pipelines/snap_stamps`).
+
+```bash
+# all paths of the config inside the container, e.g. the data mounted at /data
+docker run --rm -v /path/to/data:/data ghcr.io/lukas-scharf-plus/psi_pipeline:latest \
+    run /data/config.yaml --steps snap prep stamps export
+```
+
+The container runs as the user `mambauser` (UID 57439), so the mounted folder must be
+writable for that user.
+
+Differences to the local installation above:
+- **Exact environment.** The conda packages come from `conda-linux-64.lock` (every package
+  with its build and MD5), the pip packages from `pip-requirements.lock`, installed with
+  `--no-deps` so pip resolves nothing. Both were exported on 2026-12-22 from the
+  environment of the whole-Vienna run. In that environment pip replaced conda's
+  pandas 3.1.2 by pandas 2.3.3; the image ends up the same. After a change of
+  `environment.yml`, create the environment, run the tests and the smoke test, then
+  export both files again:
+  ```bash
+  conda list --explicit --md5 -n snap-stamps > conda-linux-64.lock
+  conda list -n snap-stamps | awk '$4 == "pypi" {print $1 "==" $2}' > pip-requirements.lock
+  ```
+- **SNAP without `--update-all`**, so every build has exactly SNAP 14.0.0. A local
+  installation may have newer SNAP 14 modules; `logs/versions.json` records the SNAP version.
+- **No downloads at run time**: the EGM96 grid is in the image (`SNAP_STAMPS_EGM96_GRID`).
+  Only orbit files missing from `paths.orbit_dir` would be fetched by SNAP.
+- **Memory**: in a container the default memory limit of pystamps is 75 % of the
+  container's limit, not of the machine's RAM (see `pystamps.memory_limit_gb`).
+- **Version record**: the image has no `.git` folder; `versions.json` takes the commit
+  from `SNAP_STAMPS_COMMIT`, which the build sets.
+
+What the image redistributes (see also "Notes for redistribution" below):
+- ESA SNAP 14.0.0 (GPL-3.0), unchanged, installed by ESA's installer. Its source code is
+  published by ESA at https://github.com/senbox-org (snap-engine, microwave-toolbox and
+  the other toolboxes, version 14.0.0).
+- StaMPS (GPL-3.0): the complete source of the pinned commit, with the patch of
+  `scripts/install_stamps_tools.sh`, is in `/app/third_party/StaMPS` (the script in
+  `/app/scripts`).
+- The licence files of all conda packages are in `/opt/conda/share/licenses/conda-packages/`,
+  those of the pip packages in their `.dist-info` folders. The conditions of SNAPHU and
+  Triangle (no sale, no commercial products without a licence) apply to the image too.
+- This repository has no licence yet (see below): a public image makes the code visible,
+  not reusable.
 
 ## How to run
 
@@ -147,7 +203,8 @@ One YAML file per run. `config/example.yaml` documents every option. Main sectio
   parameters by StaMPS name.
 - `pystamps`: step range (steps from `start_step` on are recomputed), `native` (Rust) or
   `python` kernels, kernel threads (`cpu_workers`), patches at the same time in step 3
-  (`parallel_patches`) and a memory limit (`memory_limit_gb`, default 75 % of the RAM;
+  (`parallel_patches`) and a memory limit (`memory_limit_gb`, default 75 % of the RAM, or of
+  the container's memory limit if that is lower;
   a step that needs more stops with an error). `merge_parts` (default 1 = one dataset)
   runs steps 5–8 in that many parts along range when all PS together need too much
   memory (see "How it works", step 4); the whole-Vienna config uses 4, with
@@ -192,6 +249,12 @@ SNAP-StaMPS/
 ├── UPSTREAM_ISSUES.md            issue drafts for phidown, sarpyx, pystamps, SNAP and StaMPS
 ├── CITATION.cff                  how to cite this repository and the software/data it uses
 ├── environment.yml               conda environment 'snap-stamps'
+├── conda-linux-64.lock           exact conda packages of the tested environment (the Docker image uses it)
+├── pip-requirements.lock         exact pip packages of that environment (the Docker image uses it)
+├── Dockerfile                    container image: SNAP 14, the locked environment, StaMPS tools, this code
+├── .dockerignore                 files the image build does not need
+├── .github/workflows/
+│   └── docker-image.yml          builds and tests the image, pushes it to ghcr.io
 ├── config/                       run configurations (example + Vienna runs)
 ├── scripts/
 │   └── install_stamps_tools.sh   builds the StaMPS C++ tools into third_party/StaMPS
