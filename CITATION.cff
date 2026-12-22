@@ -1,0 +1,296 @@
+# How to cite this repository and the software and data it builds on.
+# Citation File Format 1.2.0 (https://citation-file-format.github.io); GitHub shows it as 'Cite this repository'.
+# Generated from ../licence_report/report_data.py on 2026-12-10. No licence is given yet: it is still to be decided.
+cff-version: 1.2.0
+message: If you use this software, please cite it as below, and please also cite the software and data listed under references.
+type: software
+title: SNAP → StaMPS pipeline with ESA Φ-lab tools
+abstract: Sentinel-1 persistent scatterer InSAR pipeline for Vienna built with ESA SNAP, StaMPS and the ESA Φ-lab tools phidown, sarpyx and pystamps (no MATLAB).
+authors:
+- family-names: Scharf
+  given-names: Lukas
+keywords:
+- InSAR
+- PSI
+- Sentinel-1
+- SNAP
+- StaMPS
+- Vienna
+references:
+- type: software
+  title: SNAP - ESA Sentinel Application Platform
+  authors:
+  - name: European Space Agency
+  version: '14.0'
+  url: https://step.esa.int
+- type: conference-paper
+  title: ESA SNAP - StaMPS Integrated Processing for Sentinel-1 Persistent Scatterer Interferometry
+  authors:
+  - family-names: Foumelis
+    given-names: Michael
+  - family-names: Delgado Blasco
+    given-names: Jose Manuel
+  - family-names: Desnos
+    given-names: Yves-Louis
+  - family-names: Engdahl
+    given-names: Marcus
+  - family-names: Fernandez
+    given-names: Diego
+  - family-names: Veci
+    given-names: Luis
+  - family-names: Lu
+    given-names: Jun
+  - family-names: Wong
+    given-names: Cecilia
+  year: 2018
+  conference:
+    name: IGARSS 2018 - 2018 IEEE International Geoscience and Remote Sensing Symposium
+  start: 1364
+  end: 1367
+  doi: 10.1109/IGARSS.2018.8519545
+- type: software
+  title: sarpyx
+  authors:
+  - family-names: Del Prete
+    given-names: Roberto
+  - family-names: Daga
+    given-names: Gabriele
+  - family-names: Fieldhouse
+    given-names: Sebastian
+  - family-names: Amieva
+    given-names: Juanfrancisco
+  - family-names: Leonard
+    given-names: Cedric
+  - family-names: Marsocci
+    given-names: Valerio
+  - family-names: Gmelich Mejling
+    given-names: Eva
+  version: 1.0.1
+  url: https://github.com/ESA-PhiLab/sarpyx
+  license: Apache-2.0
+- type: software
+  title: 'phidown: A Python Tool for Streamlined Data Downloading from CDSE'
+  authors:
+  - family-names: Del Prete
+    given-names: Roberto
+  year: 2025
+  doi: 10.5281/zenodo.15332053
+  publisher:
+    name: Zenodo
+- type: article
+  title: Persistent scatterer interferometric synthetic aperture radar for crustal deformation analysis, with application to Volcán Alcedo, Galápagos
+  authors:
+  - family-names: Hooper
+    given-names: Andrew
+  - family-names: Segall
+    given-names: Paul
+  - family-names: Zebker
+    given-names: Howard
+  year: 2007
+  journal: 'Journal of Geophysical Research: Solid Earth'
+  volume: 112
+  issue: B7
+  start: B07407
+  doi: 10.1029/2006JB004763
+- type: article
+  title: A new method for measuring deformation on volcanoes and other natural terrains using InSAR persistent scatterers
+  authors:
+  - family-names: Hooper
+    given-names: Andrew
+  - family-names: Zebker
+    given-names: Howard
+  - family-names: Segall
+    given-names: Paul
+  - family-names: Kampes
+    given-names: Bert
+  year: 2004
+  journal: Geophysical Research Letters
+  volume: 31
+  issue: '23'
+  start: L23611
+  doi: 10.1029/2004GL021737
+- type: software
+  title: pystamps (pystamps-insar)
+  authors:
+  - name: pySTAMPS contributors
+  version: 0.1.2
+  url: https://github.com/ESA-PhiLab/pystamps
+  license: Apache-2.0
+- type: article
+  title: Two-dimensional phase unwrapping with use of statistical models for cost functions in nonlinear optimization
+  authors:
+  - family-names: Chen
+    given-names: Curtis W.
+  - family-names: Zebker
+    given-names: Howard A.
+  year: 2001
+  journal: Journal of the Optical Society of America A
+  volume: 18
+  issue: '2'
+  start: 338
+  end: 351
+  doi: 10.1364/JOSAA.18.000338
+- type: article
+  title: 'Phase unwrapping for large SAR interferograms: statistical segmentation and generalized network models'
+  authors:
+  - family-names: Chen
+    given-names: Curtis W.
+  - family-names: Zebker
+    given-names: Howard A.
+  year: 2002
+  journal: IEEE Transactions on Geoscience and Remote Sensing
+  volume: 40
+  issue: '8'
+  start: 1709
+  end: 1719
+  doi: 10.1109/TGRS.2002.802453
+- type: conference-paper
+  title: 'Triangle: Engineering a 2D quality mesh generator and Delaunay triangulator'
+  authors:
+  - family-names: Shewchuk
+    given-names: Jonathan Richard
+  year: 1996
+  collection-title: 'Applied Computational Geometry: Towards Geometric Engineering (Lecture Notes in Computer Science 1148)'
+  start: 203
+  end: 222
+  publisher:
+    name: Springer
+  doi: 10.1007/BFb0014497
+- type: software
+  title: GDAL/OGR Geospatial Data Abstraction software Library
+  authors:
+  - name: GDAL/OGR contributors
+  doi: 10.5281/zenodo.5884351
+  license: MIT
+- type: software
+  title: PROJ coordinate transformation software library
+  authors:
+  - name: PROJ contributors
+  doi: 10.5281/zenodo.5884394
+  license: MIT
+- type: article
+  title: Array programming with NumPy
+  authors:
+  - family-names: Harris
+    given-names: Charles R.
+  - family-names: Millman
+    given-names: K. Jarrod
+  - family-names: van der Walt
+    given-names: Stefan J.
+  year: 2020
+  journal: Nature
+  volume: 585
+  start: 357
+  end: 362
+  doi: 10.1038/s41586-020-2649-2
+- type: article
+  title: 'SciPy 1.0: Fundamental Algorithms for Scientific Computing in Python'
+  authors:
+  - family-names: Virtanen
+    given-names: Pauli
+  - family-names: Gommers
+    given-names: Ralf
+  - family-names: Oliphant
+    given-names: Travis E.
+  year: 2020
+  journal: Nature Methods
+  volume: 17
+  start: 261
+  end: 272
+  doi: 10.1038/s41592-019-0686-2
+- type: conference-paper
+  title: Data Structures for Statistical Computing in Python
+  authors:
+  - family-names: McKinney
+    given-names: Wes
+  year: 2010
+  conference:
+    name: 9th Python in Science Conference
+  start: 56
+  end: 61
+  doi: 10.25080/Majora-92bf1922-00a
+- type: book
+  title: Python and HDF5
+  authors:
+  - family-names: Collette
+    given-names: Andrew
+  year: 2013
+  publisher:
+    name: O'Reilly Media
+- type: software
+  title: geopandas/geopandas
+  authors:
+  - family-names: Jordahl
+    given-names: Kelsey
+  - family-names: Van den Bossche
+    given-names: Joris
+  doi: 10.5281/zenodo.3946761
+  license: BSD-3-Clause
+- type: software
+  title: Apache Arrow (pyarrow)
+  authors:
+  - name: Apache Software Foundation
+  url: https://arrow.apache.org
+  license: Apache-2.0
+- type: article
+  title: 'Matplotlib: A 2D graphics environment'
+  authors:
+  - family-names: Hunter
+    given-names: John D.
+  year: 2007
+  journal: Computing in Science & Engineering
+  volume: 9
+  issue: '3'
+  start: 90
+  end: 95
+  doi: 10.1109/MCSE.2007.55
+- type: data
+  title: Copernicus Sentinel-1 data
+  authors:
+  - name: European Union, Copernicus programme / European Space Agency
+  url: https://dataspace.copernicus.eu
+- type: data
+  title: Copernicus DEM GLO-30
+  authors:
+  - name: European Space Agency
+  - name: Airbus
+  year: 2022
+  doi: 10.5270/ESA-c5d3d65
+- type: data
+  title: ALS DSM and ALS DTM (1 m)
+  authors:
+  - name: BEV - Bundesamt für Eich- und Vermessungswesen
+  url: https://data.bev.gv.at
+  license: CC-BY-4.0
+- type: data
+  title: European Ground Motion Service (EGMS)
+  authors:
+  - name: Copernicus Land Monitoring Service, European Environment Agency
+  url: https://egms.land.copernicus.eu
+- type: conference-paper
+  title: 'Deformation Monitoring at European Scale: The Copernicus Ground Motion Service'
+  authors:
+  - family-names: Crosetto
+    given-names: Michele
+  - family-names: Solari
+    given-names: Lorenzo
+  - family-names: Balasis-Levinsen
+    given-names: Jannick
+  - family-names: Bateson
+    given-names: Luke
+  - family-names: Casagli
+    given-names: Nicola
+  - family-names: Frei
+    given-names: Michaela
+  - family-names: Oyen
+    given-names: Arjan
+  - family-names: Moldestad
+    given-names: Dag Anders
+  - family-names: Mróz
+    given-names: Marek
+  year: 2021
+  journal: The International Archives of the Photogrammetry, Remote Sensing and Spatial Information Sciences
+  volume: XLIII-B3-2021
+  start: 141
+  end: 146
+  doi: 10.5194/isprs-archives-XLIII-B3-2021-141-2021

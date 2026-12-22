@@ -190,6 +190,7 @@ SNAP-StaMPS/
 ├── CLAUDE.md                     working rules for Claude Code
 ├── README.md                     this file
 ├── UPSTREAM_ISSUES.md            issue drafts for phidown, sarpyx, pystamps, SNAP and StaMPS
+├── CITATION.cff                  how to cite this repository and the software/data it uses
 ├── environment.yml               conda environment 'snap-stamps'
 ├── config/                       run configurations (example + Vienna runs)
 ├── scripts/
@@ -605,3 +606,74 @@ Without deleting the images the run folder would need ~105 GB, more than this
 machine has. The memory of pystamps' steps 5–8 grows with the PS of all patches
 together; the memory limit (`pystamps.memory_limit_gb`) stops a step that needs too
 much with an error instead of crashing WSL.
+
+<!-- BEGIN license-citation: generated from ../licence_report/report_data.py, edit there and rerun write_citation_files.py -->
+## License, citation and third-party software
+
+**License:** not chosen yet. Until a `LICENSE` file is added, all rights are reserved: the code may be read, but not reused.
+No dependency forces a particular licence on this code.
+
+**How to cite this repository:** see [`CITATION.cff`](CITATION.cff) (on GitHub: "Cite this repository").
+
+### Software and data to cite
+
+When you publish results made with this code, please also cite:
+
+- **ESA SNAP (software).** European Space Agency. SNAP - ESA Sentinel Application Platform, version 14.0 (software, GPL-3.0). https://step.esa.int
+- **SNAP-StaMPS processing - Foumelis et al. (2018).** Foumelis, M., Delgado Blasco, J. M., Desnos, Y.-L., Engdahl, M., Fernandez, D., Veci, L., Lu, J., & Wong, C. (2018). ESA SNAP - StaMPS integrated processing for Sentinel-1 persistent scatterer interferometry. IGARSS 2018, 1364-1367. https://doi.org/10.1109/IGARSS.2018.8519545
+- **sarpyx (software).** Del Prete, R., Daga, G., Fieldhouse, S., Amieva, J., Leonard, C., Marsocci, V., & Gmelich Mejling, E. sarpyx, version 1.0.1 (software, Apache-2.0). ESA Φ-lab. https://github.com/ESA-PhiLab/sarpyx
+- **phidown - Del Prete (2025).** Del Prete, R. (2025). phidown: A Python Tool for Streamlined Data Downloading from CDSE. Zenodo. https://doi.org/10.5281/zenodo.15332053
+- **StaMPS - Hooper et al. (2004, 2007).** Hooper, A., Zebker, H., Segall, P., & Kampes, B. (2004). A new method for measuring deformation on volcanoes and other natural terrains using InSAR persistent scatterers. Geophysical Research Letters, 31(23), L23611. https://doi.org/10.1029/2004GL021737 -- Hooper, A., Segall, P., & Zebker, H. (2007). Persistent scatterer interferometric synthetic aperture radar for crustal deformation analysis, with application to Volcán Alcedo, Galápagos. Journal of Geophysical Research: Solid Earth, 112(B7), B07407. https://doi.org/10.1029/2006JB004763 -- Software: StaMPS, https://github.com/dbekaert/StaMPS (GPL-3.0).
+- **pystamps (software).** pySTAMPS contributors. pystamps (PyPI: pystamps-insar), version 0.1.2: StaMPS-style InSAR processing in Python and Rust (software, Apache-2.0). ESA Φ-lab. https://github.com/ESA-PhiLab/pystamps
+- **SNAPHU - Chen & Zebker (2000, 2001, 2002).** Chen, C. W., & Zebker, H. A. (2000). Network approaches to two-dimensional phase unwrapping: intractability and two new algorithms. Journal of the Optical Society of America A, 17(3), 401-414. https://doi.org/10.1364/JOSAA.17.000401 -- Chen, C. W., & Zebker, H. A. (2001). Two-dimensional phase unwrapping with use of statistical models for cost functions in nonlinear optimization. JOSA A, 18(2), 338-351. https://doi.org/10.1364/JOSAA.18.000338 -- Chen, C. W., & Zebker, H. A. (2002). Phase unwrapping for large SAR interferograms: statistical segmentation and generalized network models. IEEE Transactions on Geoscience and Remote Sensing, 40(8), 1709-1719. https://doi.org/10.1109/TGRS.2002.802453
+- **Triangle - Shewchuk (1996).** Shewchuk, J. R. (1996). Triangle: Engineering a 2D quality mesh generator and Delaunay triangulator. In M. C. Lin & D. Manocha (Eds.), Applied Computational Geometry: Towards Geometric Engineering, Lecture Notes in Computer Science 1148, 203-222. Springer. https://doi.org/10.1007/BFb0014497
+- **GDAL - GDAL/OGR contributors.** GDAL/OGR contributors (2026). GDAL/OGR Geospatial Data Abstraction software Library. Open Source Geospatial Foundation. https://doi.org/10.5281/zenodo.5884351
+- **PROJ / pyproj.** PROJ contributors (2026). PROJ coordinate transformation software library. Open Source Geospatial Foundation. https://doi.org/10.5281/zenodo.5884394 (used through pyproj: Snow, A. D., et al. pyproj4/pyproj. Zenodo. https://doi.org/10.5281/zenodo.2592232)
+- **NumPy - Harris et al. (2020).** Harris, C. R., Millman, K. J., van der Walt, S. J., et al. (2020). Array programming with NumPy. Nature, 585, 357-362. https://doi.org/10.1038/s41586-020-2649-2
+- **SciPy - Virtanen et al. (2020).** Virtanen, P., Gommers, R., Oliphant, T. E., et al. (2020). SciPy 1.0: Fundamental algorithms for scientific computing in Python. Nature Methods, 17, 261-272. https://doi.org/10.1038/s41592-019-0686-2
+- **pandas - McKinney (2010).** McKinney, W. (2010). Data structures for statistical computing in Python. Proceedings of the 9th Python in Science Conference, 56-61. https://doi.org/10.25080/Majora-92bf1922-00a -- and The pandas development team. pandas-dev/pandas: Pandas. Zenodo. https://doi.org/10.5281/zenodo.3509134
+- **h5py - Collette (2013).** Collette, A. (2013). Python and HDF5. O'Reilly Media. Software: https://www.h5py.org (BSD-3-Clause).
+- **GeoPandas (Zenodo).** Jordahl, K., Van den Bossche, J., et al. geopandas/geopandas (software, BSD-3-Clause). Zenodo. https://doi.org/10.5281/zenodo.3946761
+- **Apache Arrow / pyarrow.** Apache Software Foundation. Apache Arrow and its Python bindings pyarrow (software, Apache-2.0). https://arrow.apache.org
+- **Matplotlib - Hunter (2007).** Hunter, J. D. (2007). Matplotlib: A 2D graphics environment. Computing in Science & Engineering, 9(3), 90-95. https://doi.org/10.1109/MCSE.2007.55
+- **Copernicus Sentinel-1 data.** Copernicus Sentinel-1 data (SLC products, bursts and precise orbit files), European Union / European Space Agency, obtained from the Copernicus Data Space Ecosystem (https://dataspace.copernicus.eu). Required credit for products derived from it: 'Contains modified Copernicus Sentinel data [year(s)]'.
+- **Copernicus DEM GLO-30.** European Space Agency & Airbus (2022). Copernicus DEM GLO-30. https://doi.org/10.5270/ESA-c5d3d65. Required notice: '© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved'.
+- **BEV ALS DSM/DTM.** BEV - Bundesamt für Eich- und Vermessungswesen. ALS DSM and ALS DTM, 1 m height grids (Höhenraster), https://data.bev.gv.at, licence CC BY 4.0 according to the BEV product metadata. Credit e.g. 'Datenquelle: BEV' / '© BEV'; check the exact wording in the metadata of the edition you use.
+- **EGMS - CLMS; Crosetto et al. (2021).** European Ground Motion Service (EGMS), Copernicus Land Monitoring Service, https://egms.land.copernicus.eu. Credit: 'Generated using European Union's Copernicus Land Monitoring Service information' (+ product/release and access date); mark modified data as modified. Service description: Crosetto, M., Solari, L., Balasis-Levinsen, J., Bateson, L., Casagli, N., Frei, M., Oyen, A., Moldestad, D. A., & Mróz, M. (2021). Deformation monitoring at European scale: the Copernicus Ground Motion Service. ISPRS Archives, XLIII-B3-2021, 141-146. https://doi.org/10.5194/isprs-archives-XLIII-B3-2021-141-2021
+
+### Third-party software and licences
+
+| Package | Version | Licence | Used for |
+| --- | --- | --- | --- |
+| phidown | 0.1.33 | Apache-2.0 | imported: burst search and download, bursts -> SAFE |
+| sarpyx | 1.0.1 | Apache-2.0 | imported: runs SNAP's gpt (SNAP2StaMPS recipe) and mt_prep_snap |
+| pystamps (pystamps-insar) | 0.1.2 | Apache-2.0 | StaMPS steps 1-8, run as a separate program; its .mat reader and file lists are imported |
+| ESA SNAP (installed separately) | 14.0 | GPL-3.0 | SAR processing, run as a separate program (gpt) |
+| StaMPS mt_prep_snap + C++ tools | 4.1-beta (c159eb8) | GPL-3.0 | PS candidates; downloaded, patched and built by scripts/install_stamps_tools.sh, run as separate programs |
+| SNAPHU (conda package snaphu) | 0.4.1 | (Apache-2.0 OR BSD-3-Clause) AND SNAPHU licence | run by pystamps in step 6 (unwrapping); the CS2 part is non-commercial only |
+| Triangle | 1.6 | Triangle terms: not to be sold or included in commercial products without a licence (conda-forge: 'MIT-like') | Delaunay networks in pystamps steps 4 and 7 (optional; scipy otherwise, per environment.yml) |
+| tcsh / gawk | 6.24 / 5.4 | BSD-3-Clause / GPL-3.0-or-later | run the StaMPS csh scripts |
+| GDAL / pyproj / Shapely / GeoPandas | 3.13 / 3.8 / 2.2 / 1.2 | MIT / MIT / BSD-3 / BSD-3 | DEM copies, coordinates, AOI, EGMS comparison |
+| NumPy / SciPy / pandas / h5py | 2.5 / 1.18 / 3.1 / 3.16 | BSD-3-Clause | numerics, .mat files |
+| pyarrow / Matplotlib | 26 / 3.11 | Apache-2.0 / PSF-based | GeoParquet export, quick-looks |
+| tifffile / s5cmd / PyYAML / pytest | - | BSD-3 / MIT / MIT / MIT | phidown helpers, config, tests |
+
+Installed indirectly:
+
+- mat73 (GPL-3.0) through pystamps: pystamps' read_mat, which snap_stamps/ps_export.py imports, reads MATLAB v7.3 files with mat73, so the export step runs GPL code in the same program.
+- make and the C++ compiler (GPL-3.0; GCC with the runtime library exception) only build the StaMPS tools; the exception means the built programs are not affected by the compiler's licence.
+- librttopo (GPL-2.0-or-later) through GDAL/SpatiaLite and readline (GPL-3.0) through Python, as in all conda environments.
+
+### Data and required credits
+
+- Copernicus Sentinel-1 data: credit 'Contains modified Copernicus Sentinel data [year]'
+- Copernicus DEM GLO-30: Copernicus DEM notice (© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved) + DOI 10.5270/ESA-c5d3d65
+- BEV ALS DSM/DTM: CC BY 4.0: credit BEV and note your changes
+- EGMS - CLMS; Crosetto et al. (2021): 'Generated using European Union's Copernicus Land Monitoring Service information'; mark modified data
+
+### Notes for redistribution
+
+- ESA SNAP (GPL-3.0) is installed separately and the StaMPS tools (GPL-3.0) are downloaded and built by scripts/install_stamps_tools.sh; neither is part of this repository. Whoever ships them, e.g. in a Docker image, must include their licence texts and source code, including the patch the install script applies.
+- pystamps runs SNAPHU (step 6) and Triangle (steps 4 and 7). SNAPHU's CS2 solver part is licensed for non-commercial use only, and SNAPHU may not be passed on for a fee. Triangle may not be sold or included in commercial products without a licence from its author (the conda-forge package declares 'MIT-like').
+- pystamps reads its MATLAB v7.3 files with mat73 (GPL-3.0), which the export step loads through pystamps.io.mat.
+<!-- END license-citation -->
