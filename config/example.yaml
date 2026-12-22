@@ -63,10 +63,12 @@ pystamps:
                                       # (fewer threads also need less memory in step 4)
   parallel_patches: 4                 # patches processed at the same time in step 3 (one CPU core and
                                       # little memory per patch); all other steps: one patch at a time
-  memory_limit_gb: null               # memory limit of pystamps; null = 75 % of the RAM (in step 3
+  memory_limit_gb: null               # memory limit of pystamps (GiB); null = 75 % of the RAM, or of
+                                      # the container's memory limit if that is lower (in step 3
                                       # split between the patches that run at the same time).
                                       # A step that needs more stops with an error instead of
-                                      # exhausting the machine (on WSL that crashes Linux).
+                                      # exhausting the machine (on WSL that crashes Linux; in a
+                                      # container the process would be killed without a message).
   merge_parts: 1                      # steps 5-8 in this many parts along range (1 = one dataset).
                                       # The merge of step 5 needs about 25 kB of memory per PS (with
                                       # 208 dates): use more parts if the PS of the AOI do not fit

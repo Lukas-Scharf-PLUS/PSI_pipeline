@@ -507,10 +507,12 @@ def run_snap(config):
     # The reference needs no DEM (split + orbit only). The pairs get two copies of the
     # DEM (see dem_crop.py): a coarse one of all swaths and a full-resolution one of the AOI.
     # SNAP adds the EGM96 geoid to both copies, so ellipsoid heights become geoid heights first.
+    # SNAP reads that geoid grid from its user folder for every datum (it would download it
+    # itself), so the grid is put there in any case: from the Docker image, no internet needed.
     south, north, west, east = buffered_bbox(config.aoi)
     dem_dir = config.snap_dir / CROPPED_DEM_FOLDER
-    geoid_grid = (ensure_egm96_grid(settings.snap_userdir)
-                  if config.paths.dem_vertical_datum == "ellipsoid" else None)
+    egm96_grid = ensure_egm96_grid(settings.snap_userdir)
+    geoid_grid = egm96_grid if config.paths.dem_vertical_datum == "ellipsoid" else None
     settings = replace(
         settings,
         dem_file=str(coregistration_dem(config.paths.dem_file, list(reference_products.values()), dem_dir,

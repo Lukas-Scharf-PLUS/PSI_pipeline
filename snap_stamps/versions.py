@@ -1,11 +1,14 @@
 """Record the software versions of a run in ``<work_dir>/logs/versions.json``.
 
 So every result can say which SNAP, sarpyx, phidown, pystamps, StaMPS and
-pipeline version made it.
+pipeline version made it. The pipeline version is the git commit of this
+repository; the Docker image has no .git folder, so there it comes from the
+environment variable ``SNAP_STAMPS_COMMIT``, which the image build sets.
 """
 
 import importlib.metadata
 import json
+import os
 import platform
 import subprocess
 from pathlib import Path
@@ -14,6 +17,7 @@ VERSIONS_FILE = "versions.json"
 PACKAGES = ("sarpyx", "phidown", "pystamps-insar", "snaphu", "numpy", "scipy", "gdal")
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 STAMPS_DIR = REPOSITORY_ROOT / "third_party" / "StaMPS"
+PIPELINE_COMMIT_ENV = "SNAP_STAMPS_COMMIT"  # set in the Docker image (build argument GIT_COMMIT)
 
 
 def _git_commit(folder):
@@ -26,6 +30,11 @@ def _git_commit(folder):
     except (OSError, subprocess.CalledProcessError):
         return None
     return f"{commit}-dirty" if changes else commit
+
+
+def pipeline_commit():
+    """Return the commit of this pipeline: from git, else from ``SNAP_STAMPS_COMMIT``, else None."""
+    return _git_commit(REPOSITORY_ROOT) or os.environ.get(PIPELINE_COMMIT_ENV) or None
 
 
 def snap_version(gpt):
@@ -43,7 +52,7 @@ def collect_versions(gpt):
     """Return a dict with the versions of SNAP, the Python packages, StaMPS and this pipeline."""
     versions = {
         "python": platform.python_version(),
-        "snap_stamps_pipeline": _git_commit(REPOSITORY_ROOT),
+        "snap_stamps_pipeline": pipeline_commit(),
         "snap": snap_version(gpt),
         # The StaMPS checkout is modified on purpose (csh shebang), so '-dirty' is expected there.
         "stamps_tools": _git_commit(STAMPS_DIR) if STAMPS_DIR.exists() else None,

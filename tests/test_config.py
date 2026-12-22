@@ -111,7 +111,7 @@ def test_invalid_pystamps_resources_are_rejected(config_file, options):
 
 
 def test_pystamps_memory_limit_default_and_explicit(config_file):
-    assert load_config(config_file()).pystamps.memory_limit_gb is None  # = 75 % of the RAM
+    assert load_config(config_file()).pystamps.memory_limit_gb is None  # = 75 % of the RAM or container limit
     assert load_config(config_file(pystamps={"memory_limit_gb": 12})).pystamps.memory_limit_gb == 12
 
 

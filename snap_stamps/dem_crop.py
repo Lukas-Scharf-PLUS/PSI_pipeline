@@ -19,8 +19,9 @@ operators, and neither can switch it off (SNAP 14's Back-Geocoding and
 TopoPhaseRemoval have no ``externalDEMApplyEGM`` parameter; measured: +44.85 m
 on the 5 m DSM). For an ellipsoidal DEM the copies are
 therefore converted to EGM96 geoid heights (h - N) with SNAP's own EGM96 grid
-(``ww15mgh_b.zip`` in SNAP's auxdata folder, downloaded from ESA if missing), so
-SNAP's addition gives back the ellipsoid heights exactly.
+(``ww15mgh_b.zip`` in SNAP's auxdata folder; copied from the file named in
+``SNAP_STAMPS_EGM96_GRID`` (set in the Docker image) or downloaded from ESA if missing),
+so SNAP's addition gives back the ellipsoid heights exactly.
 
 Both copies are uncompressed GeoTIFFs in ``snap/dem/``, the layout of
 ``cop_dem.tif`` that SNAP reads without problems. The input DEM is only read. A
@@ -30,6 +31,8 @@ so a restarted run reuses it and a changed config makes a new one.
 
 import json
 import logging
+import os
+import shutil
 import urllib.request
 import xml.etree.ElementTree as ElementTree
 import zipfile
@@ -50,23 +53,38 @@ CORNER_PREFIXES = ("first_near", "first_far", "last_near", "last_far")
 # SNAP's EGM96 geoid grid: where SNAP keeps it in its user folder and where it downloads it.
 EGM96_GRID_PATH = Path("auxdata") / "dem" / "egm96" / "ww15mgh_b.zip"
 EGM96_GRID_URL = "http://step.esa.int/auxdata/dem/egm96/ww15mgh_b.zip"
+# Environment variable with the path of a local copy of the grid. The Docker image sets it,
+# so a run there copies the grid instead of downloading it (no internet needed).
+EGM96_GRID_COPY_ENV = "SNAP_STAMPS_EGM96_GRID"
 DOWNLOAD_TIMEOUT_SECONDS = 120
 # The .grd text starts with: south north west east lat-spacing lon-spacing.
 EGM96_HEADER_VALUES = 6
 
 
 def ensure_egm96_grid(snap_userdir):
-    """Return SNAP's EGM96 grid file in ``snap_userdir``, downloading it first if needed.
+    """Return SNAP's EGM96 grid file in ``snap_userdir``, putting it there first if needed.
+
+    A missing grid is copied from the file named in the environment variable
+    ``SNAP_STAMPS_EGM96_GRID`` if that is set, otherwise downloaded from ESA.
 
     Raises
     ------
     RuntimeError
-        If the file is missing and cannot be downloaded (copy it there by hand).
+        If ``SNAP_STAMPS_EGM96_GRID`` names a file that does not exist, or the grid
+        cannot be downloaded (copy it there by hand).
     """
     grid_file = Path(snap_userdir) / EGM96_GRID_PATH
     if grid_file.exists():
         return grid_file
     grid_file.parent.mkdir(parents=True, exist_ok=True)
+    local_copy = os.environ.get(EGM96_GRID_COPY_ENV)
+    if local_copy:
+        # No silent fallback to the download: a wrong path in the image should be fixed.
+        if not Path(local_copy).is_file():
+            raise RuntimeError(f"{EGM96_GRID_COPY_ENV} is {local_copy}, but that file does not exist")
+        shutil.copyfile(local_copy, grid_file)
+        logger.info("Copied SNAP's EGM96 grid from %s", local_copy)
+        return grid_file
     logger.info("Downloading SNAP's EGM96 grid from %s", EGM96_GRID_URL)
     try:
         with urllib.request.urlopen(EGM96_GRID_URL, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:

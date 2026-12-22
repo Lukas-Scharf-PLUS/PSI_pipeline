@@ -1,5 +1,7 @@
 """Tests for the pystamps step helpers (pystamps itself is not run)."""
 
+import os
+
 import numpy as np
 import pytest
 
@@ -37,13 +39,40 @@ def test_remove_step_markers_from_step_1_covers_all_patches(tmp_path):
     assert data_file.exists()
 
 
-def test_memory_limit_default_is_three_quarters_of_the_ram():
+def test_memory_limit_default_is_three_quarters_of_the_usable_memory():
     from types import SimpleNamespace
 
-    from snap_stamps.pystamps_step import BYTES_PER_GB, memory_limit_bytes, total_memory_bytes
+    from snap_stamps.pystamps_step import BYTES_PER_GB, memory_limit_bytes, usable_memory_bytes
 
-    assert memory_limit_bytes(SimpleNamespace(memory_limit_gb=None)) == int(0.75 * total_memory_bytes())
+    assert memory_limit_bytes(SimpleNamespace(memory_limit_gb=None)) == int(0.75 * usable_memory_bytes())
     assert memory_limit_bytes(SimpleNamespace(memory_limit_gb=12)) == 12 * BYTES_PER_GB
+
+
+def test_container_memory_limit_is_read_from_cgroup_v2_then_v1(tmp_path):
+    from snap_stamps.pystamps_step import container_memory_limit_bytes
+
+    cgroup_v2 = tmp_path / "memory.max"
+    cgroup_v1 = tmp_path / "memory.limit_in_bytes"
+    cgroup_v1.write_text("21474836480\n")
+    assert container_memory_limit_bytes((cgroup_v2, cgroup_v1)) == 21474836480  # only v1 exists
+    cgroup_v2.write_text("42949672960\n")
+    assert container_memory_limit_bytes((cgroup_v2, cgroup_v1)) == 42949672960  # v2 comes first
+    cgroup_v2.write_text("max\n")
+    assert container_memory_limit_bytes((cgroup_v2, cgroup_v1)) is None         # no limit
+    assert container_memory_limit_bytes((tmp_path / "missing",)) is None       # not in a container
+
+
+def test_usable_memory_is_the_container_limit_when_it_is_below_the_ram(monkeypatch):
+    from snap_stamps import pystamps_step
+
+    ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    monkeypatch.setattr(pystamps_step, "container_memory_limit_bytes", lambda: ram // 4)
+    assert pystamps_step.usable_memory_bytes() == ram // 4
+    # cgroup v1 without a limit reports a number far above the RAM: the RAM counts.
+    monkeypatch.setattr(pystamps_step, "container_memory_limit_bytes", lambda: 2 ** 63 - 4096)
+    assert pystamps_step.usable_memory_bytes() == ram
+    monkeypatch.setattr(pystamps_step, "container_memory_limit_bytes", lambda: None)
+    assert pystamps_step.usable_memory_bytes() == ram
 
 
 def test_out_of_memory_is_recognised_in_the_log(tmp_path):

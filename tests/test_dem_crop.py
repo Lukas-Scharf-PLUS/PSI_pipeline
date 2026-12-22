@@ -146,3 +146,37 @@ def test_coarse_copy_is_averaged(tmp_path):
     coarse = gdal.Open(str(output))
     assert coarse.GetGeoTransform()[1] == pytest.approx(0.02)
     assert coarse.GetRasterBand(1).ReadAsArray()[0, 0] == pytest.approx(20.5)  # mean of columns 20 and 21
+
+
+def test_egm96_grid_is_copied_from_the_local_copy_without_a_download(tmp_path, monkeypatch):
+    from snap_stamps import dem_crop
+
+    (tmp_path / "image").mkdir()
+    local_copy = _write_egm96_grid(tmp_path / "image" / "ww15mgh_b.zip", 44.8)
+    monkeypatch.setenv(dem_crop.EGM96_GRID_COPY_ENV, str(local_copy))
+
+    def no_download(*arguments, **keywords):
+        raise AssertionError("the grid must not be downloaded")
+
+    monkeypatch.setattr(dem_crop.urllib.request, "urlopen", no_download)
+    grid_file = dem_crop.ensure_egm96_grid(tmp_path / "snap_userdir")
+    assert grid_file == tmp_path / "snap_userdir" / dem_crop.EGM96_GRID_PATH
+    assert grid_file.read_bytes() == local_copy.read_bytes()
+
+
+def test_egm96_grid_copy_that_does_not_exist_raises(tmp_path, monkeypatch):
+    from snap_stamps import dem_crop
+
+    monkeypatch.setenv(dem_crop.EGM96_GRID_COPY_ENV, str(tmp_path / "missing.zip"))
+    with pytest.raises(RuntimeError, match="does not exist"):
+        dem_crop.ensure_egm96_grid(tmp_path / "snap_userdir")
+
+
+def test_existing_egm96_grid_is_kept(tmp_path, monkeypatch):
+    from snap_stamps import dem_crop
+
+    grid_file = tmp_path / "snap_userdir" / dem_crop.EGM96_GRID_PATH
+    grid_file.parent.mkdir(parents=True)
+    _write_egm96_grid(grid_file, 44.8)
+    monkeypatch.setenv(dem_crop.EGM96_GRID_COPY_ENV, str(tmp_path / "missing.zip"))
+    assert dem_crop.ensure_egm96_grid(tmp_path / "snap_userdir") == grid_file

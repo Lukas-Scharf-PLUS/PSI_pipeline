@@ -122,7 +122,8 @@ class PystampsConfig:
     parallel_patches: int = 4  # patches processed at the same time in step 3 (one core, little memory each)
     # Upper limit for the memory (address space) of the pystamps process, in GB. A step
     # that needs more stops with an error instead of exhausting the machine (on WSL that
-    # crashes the whole Linux VM). None = 75 % of the RAM.
+    # crashes the whole Linux VM; in a container the process would be killed). None = 75 % of
+    # the RAM, or of the container's memory limit if that is lower.
     memory_limit_gb: float | None = None
     # Steps 5-8 (merge of the patches and everything after it) in this many parts along
     # range, each with a share of the PS; the export aligns and joins them
@@ -277,7 +278,7 @@ def _validate(config):
     if config.pystamps.cpu_workers < 0:
         raise ConfigError("pystamps.cpu_workers must be 0 (all CPUs) or a positive number")
     if config.pystamps.memory_limit_gb is not None and config.pystamps.memory_limit_gb <= 0:
-        raise ConfigError("pystamps.memory_limit_gb must be positive (or left out for 75 % of the RAM)")
+        raise ConfigError("pystamps.memory_limit_gb must be positive (or left out for 75 % of the RAM or container limit)")
     if config.pystamps.merge_parts < 1:
         raise ConfigError("pystamps.merge_parts must be at least 1 (1 = one dataset)")
     unknown = sorted(set(config.stamps.parameters) - set(STAMPS_PS_DEFAULTS) - {"lambda", "heading"})

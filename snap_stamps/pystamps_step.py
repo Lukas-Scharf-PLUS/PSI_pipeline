@@ -60,6 +60,13 @@ MERGE_STEP = 5
 UNWRAP_STEP = 6
 DEFAULT_MEMORY_FRACTION = 0.75  # memory limit of pystamps if pystamps.memory_limit_gb is not set
 BYTES_PER_GB = 1024 ** 3
+# Memory limit of the container (cgroup v2, then cgroup v1). In a container, e.g. a
+# Kubernetes pod, the limit is usually far below the RAM of the machine, which
+# SC_PHYS_PAGES reports. A process above the limit is killed (OOMKilled) without a
+# message, so the default limit of pystamps must be a share of the container's limit.
+CGROUP_MEMORY_LIMIT_FILES = (Path("/sys/fs/cgroup/memory.max"),
+                             Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"))
+CGROUP_NO_LIMIT = "max"  # cgroup v2 value for "no limit"
 # Messages in pystamps' log when an allocation failed (Rust kernels, numpy, OpenBLAS).
 OUT_OF_MEMORY_MARKERS = ("memory allocation of", "MemoryError", "Unable to allocate",
                          "OpenBLAS error: Memory allocation")
@@ -190,16 +197,52 @@ def patches_to_compute(stamps_dir, step):
     return [patch for patch in patches if not (patch / result_name).exists()]
 
 
-def total_memory_bytes():
-    """Return the physical memory (RAM) of this machine in bytes."""
-    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+def container_memory_limit_bytes(limit_files=CGROUP_MEMORY_LIMIT_FILES):
+    """Return the memory limit of the container (cgroup) this process runs in, in bytes.
+
+    Parameters
+    ----------
+    limit_files : sequence of Path
+        cgroup files to read, the first that exists is used (default: cgroup v2, then v1).
+
+    Returns
+    -------
+    int | None
+        The limit, or None if there is none ("max" in cgroup v2, no readable file, e.g.
+        outside a container). cgroup v1 reports "no limit" as a huge number, which
+        ``usable_memory_bytes`` then ignores because it is larger than the RAM.
+    """
+    for limit_file in limit_files:
+        try:
+            text = Path(limit_file).read_text().strip()
+        except OSError:
+            continue
+        if text == CGROUP_NO_LIMIT:
+            return None
+        try:
+            return int(text)
+        except ValueError:
+            logger.warning("Unexpected content in %s: %r; ignoring the container memory limit", limit_file, text)
+            return None
+    return None
+
+
+def usable_memory_bytes():
+    """Return the memory this process may use: the RAM, or the container's limit if that is lower."""
+    ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    container_limit = container_memory_limit_bytes()
+    return ram if container_limit is None else min(ram, container_limit)
 
 
 def memory_limit_bytes(pystamps_config):
-    """Return the memory limit for the pystamps process: the configured GB, or 75 % of the RAM."""
+    """Return the memory limit for the pystamps process.
+
+    The configured ``pystamps.memory_limit_gb`` (GiB), or 75 % of the usable memory: the
+    RAM, or the container's memory limit if that is lower (see ``usable_memory_bytes``).
+    """
     if pystamps_config.memory_limit_gb is not None:
         return int(pystamps_config.memory_limit_gb * BYTES_PER_GB)
-    return int(DEFAULT_MEMORY_FRACTION * total_memory_bytes())
+    return int(DEFAULT_MEMORY_FRACTION * usable_memory_bytes())
 
 
 def ran_out_of_memory(log_file, tail_bytes=20000):
